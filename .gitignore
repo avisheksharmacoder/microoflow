@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.Python
+build/
+dist/
+wheels/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Testing & tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local workflow exports
+*.flow.json
+
+# Secrets & credentials
+.env
+.env.*
+.pypirc
+
+# Editor & OS files
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+

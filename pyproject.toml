@@ -1,0 +1,71 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "microoflow"
+version = "0.1.0"
+description = "Lightweight pure-Python visual workflow runtime and zero-bundler Studio for Pydantic nodes."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [
+    { name = "Microoflow Contributors" },
+]
+keywords = [
+    "workflow",
+    "dag",
+    "pydantic",
+    "pipeline",
+    "visual-programming",
+    "studio",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+dependencies = [
+    "pydantic>=2.7,<3.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "build>=1.2",
+    "twine>=5.0",
+]
+
+[project.scripts]
+microoflow = "microoflow.cli:main"
+
+[tool.hatch.build]
+# Guarantees all vanilla HTML/CSS/JS assets are included even if matched by .gitignore
+artifacts = [
+    "microoflow/static/**/*",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["microoflow"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/microoflow",
+    "/tests",
+    "/docs",
+    "/README.md",
+    "/LICENSE",
+    "/pyproject.toml",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+

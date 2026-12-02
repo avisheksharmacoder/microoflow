@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-font="sans">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Microoflow Studio</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='8' fill='%235b8cff'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/studio.css" />
+</head>
+<body>
+  <div id="studio" class="studio">
+    <!-- Left Palette Pane -->
+    <aside id="left-pane" class="left-pane" aria-label="Registered Nodes">
+      <header class="pane-header">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span id="studio-title" class="brand-title">Microoflow Studio</span>
+        </div>
+        <div class="pane-actions">
+          <button id="btn-settings" class="icon-btn" title="Studio Settings" aria-label="Studio Settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c0 .66.39 1.26 1 1.51.2.08.42.12.64.12H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
+          <button id="btn-pane-collapse" class="icon-btn" title="Minimize Left Pane" aria-label="Minimize Left Pane">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="pane-search-wrap">
+        <input id="node-search" class="pane-search" type="search" placeholder="Filter registered nodes..." autocomplete="off" />
+      </div>
+
+      <div id="palette-list" class="palette-list"></div>
+
+      <footer class="pane-footer">
+        <span>Drag or double-click to add</span>
+      </footer>
+    </aside>
+
+    <!-- Main Interactive Canvas Stage -->
+    <main id="canvas-stage" class="canvas-stage">
+      <!-- Floating Expand Handle (visible when LeftPane is minimized) -->
+      <div id="collapsed-controls" class="floating-pill top-left hidden">
+        <button id="btn-pane-expand" class="icon-btn" title="Maximize Left Pane" aria-label="Maximize Left Pane">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="9 18 15 12 9 6"></polyline>
+          </svg>
+        </button>
+        <button id="btn-settings-collapsed" class="icon-btn" title="Studio Settings" aria-label="Studio Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c0 .66.39 1.26 1 1.51.2.08.42.12.64.12H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Top-Right Run / Save / Load Pill -->
+      <div class="floating-pill top-right">
+        <button id="btn-run" class="pill-btn primary" title="Run Workflow">
+          <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+          <span>Run</span>
+        </button>
+        <button id="btn-stop" class="pill-btn danger hidden" title="Stop Workflow">
+          <svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg>
+          <span>Stop</span>
+        </button>
+        <span class="pill-divider"></span>
+        <button id="btn-save" class="icon-btn" title="Save Workflow JSON" aria-label="Save Workflow JSON">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+        </button>
+        <button id="btn-load" class="icon-btn" title="Load Workflow JSON" aria-label="Load Workflow JSON">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="17 8 12 3 7 8"></polyline>
+            <line x1="12" y1="3" x2="12" y2="15"></line>
+          </svg>
+        </button>
+        <input id="file-load-input" type="file" accept=".json,application/json" class="hidden" />
+      </div>
+
+      <!-- Transformed Graph World -->
+      <div id="canvas-world" class="canvas-world">
+        <svg id="wire-layer" class="wire-layer" width="1" height="1" aria-hidden="true">
+          <g id="wire-edges"></g>
+          <path id="wire-preview" class="wire-preview hidden" d=""></path>
+        </svg>
+        <div id="node-layer" class="node-layer"></div>
+      </div>
+
+      <!-- Empty Canvas Hint -->
+      <div id="empty-hint" class="empty-hint">
+        Drag a Python node from the left pane onto the canvas to begin
+      </div>
+
+      <!-- Bottom-Left Control Cluster: Zoom/Lock Pill + Log Status Pill -->
+      <div class="bottom-controls">
+        <div class="floating-pill" role="toolbar" aria-label="Canvas Controls">
+          <button id="btn-zoom-in" class="icon-btn" title="Zoom In" aria-label="Zoom In">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+          </button>
+          <button id="btn-zoom-reset" class="zoom-readout" title="Reset Zoom (100%)">100%</button>
+          <button id="btn-zoom-out" class="icon-btn" title="Zoom Out" aria-label="Zoom Out">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+          </button>
+          <span class="pill-divider"></span>
+          <button id="btn-lock" class="icon-btn" title="Lock Canvas Editing" aria-label="Lock Canvas Editing" aria-pressed="false">
+            <svg id="icon-unlocked" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 9.9-1"></path>
+            </svg>
+            <svg id="icon-locked" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+            </svg>
+          </button>
+        </div>
+
+        <button id="btn-logs" class="floating-pill log-pill" title="Toggle Execution Logs" aria-expanded="false">
+          <svg class="log-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="4 17 10 11 4 5"></polyline>
+            <line x1="12" y1="19" x2="20" y2="19"></line>
+          </svg>
+          <span class="stat-chip pass" title="Succeeded Nodes">
+            <span class="stat-dot"></span>
+            <span id="stat-passed">0</span>
+          </span>
+          <span class="stat-chip fail" title="Failed Nodes">
+            <span class="stat-dot"></span>
+            <span id="stat-failed">0</span>
+          </span>
+        </button>
+      </div>
+
+      <!-- Bottom-Right Live Mini-Map -->
+      <div class="minimap-shell" aria-label="Canvas Mini-Map">
+        <canvas id="minimap-canvas" width="196" height="128"></canvas>
+      </div>
+
+      <!-- Collapsible Log Drawer -->
+      <section id="log-drawer" class="log-drawer hidden" aria-label="Execution Logs">
+        <header class="log-drawer-header">
+          <div class="log-drawer-title">
+            <span>Execution Logs</span>
+            <span id="log-run-meta" class="log-run-meta">Idle</span>
+          </div>
+          <div class="log-drawer-actions">
+            <button id="btn-logs-clear" class="text-btn">Clear</button>
+            <button id="btn-logs-close" class="icon-btn" title="Close Logs" aria-label="Close Logs">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+        </header>
+        <div id="log-entries" class="log-entries"></div>
+      </section>
+
+      <!-- Toast Feedback -->
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    </main>
+  </div>
+
+  <!-- Settings Modal Dialog -->
+  <dialog id="settings-dialog" class="settings-dialog">
+    <form method="dialog" class="settings-card">
+      <header class="settings-header">
+        <h2>Studio Settings</h2>
+        <button type="submit" class="icon-btn" aria-label="Close Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </header>
+
+      <div class="settings-body">
+        <div class="setting-row">
+          <label class="setting-label">Theme</label>
+          <div class="segmented" id="theme-toggle">
+            <button type="button" data-theme-choice="dark" class="seg-btn">Dark</button>
+            <button type="button" data-theme-choice="light" class="seg-btn">Light</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <label class="setting-label" for="font-select">Studio Font</label>
+          <select id="font-select" class="setting-select">
+            <option value="sans">Clean Sans (System UI)</option>
+            <option value="mono">Developer Mono</option>
+            <option value="rounded">Soft Rounded</option>
+          </select>
+        </div>
+      </div>
+
+      <footer class="settings-footer">
+        <button type="submit" class="pill-btn primary">Done</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Node Instance Settings Modal Dialog -->
+  <dialog id="node-settings-dialog" class="settings-dialog">
+    <form id="node-settings-form" class="settings-card node-settings-card" novalidate>
+      <header class="settings-header">
+        <div class="ns-header-titles">
+          <h2 id="node-settings-title">Node Settings</h2>
+          <p id="node-settings-desc" class="ns-desc hidden"></p>
+        </div>
+        <button id="btn-ns-close" type="button" class="icon-btn" aria-label="Close Node Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </header>
+
+      <div class="settings-body ns-body">
+        <div id="node-settings-note" class="ns-note"></div>
+        <div id="node-settings-error" class="ns-error hidden"></div>
+        <div id="node-settings-fields" class="ns-fields"></div>
+      </div>
+
+      <footer class="settings-footer ns-footer">
+        <button id="btn-ns-reset" type="button" class="text-btn">Reset to Defaults</button>
+        <div class="ns-footer-right">
+          <button id="btn-ns-cancel" type="button" class="text-btn">Cancel</button>
+          <button id="btn-ns-apply" type="submit" class="pill-btn primary">Apply</button>
+        </div>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Output Component Expanded Modal Dialog -->
+  <dialog id="output-viewer-dialog" class="settings-dialog">
+    <div class="settings-card output-viewer-card">
+      <header class="settings-header ov-header">
+        <div class="ov-header-left">
+          <h2 id="ov-title">Output View</h2>
+          <span id="ov-badge" class="mf-view-badge">VIEW</span>
+          <span id="ov-summary" class="mf-view-summary"></span>
+        </div>
+        <div class="ov-header-actions">
+          <div id="ov-mode-toggle" class="segmented hidden">
+            <button type="button" data-ov-mode="rendered" class="seg-btn active">Rendered</button>
+            <button type="button" data-ov-mode="raw" class="seg-btn">Raw</button>
+          </div>
+          <button id="ov-btn-copy" type="button" class="text-btn" title="Copy Output">Copy</button>
+          <button id="ov-btn-close" type="button" class="icon-btn" aria-label="Close Output Viewer">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="ov-body" class="settings-body ov-body"></div>
+
+      <footer class="settings-footer">
+        <button id="ov-btn-done" type="button" class="pill-btn primary">Close</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <script type="module" src="/studio/app.js"></script>
+</body>
+</html>
