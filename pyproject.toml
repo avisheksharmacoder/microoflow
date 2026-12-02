@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [
-    { name = "Microoflow Contributors" },
+    { name = "Avishek Sharma", email = "avisheksharmacoder@gmail.com" },
 ]
 keywords = [
     "workflow",
@@ -46,6 +46,12 @@ dev = [
 
 [project.scripts]
 microoflow = "microoflow.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/avisheksharmacoder/microoflow"
+Repository = "https://github.com/avisheksharmacoder/microoflow"
+Documentation = "https://github.com/avisheksharmacoder/microoflow/blob/main/docs/api-reference.md"
+Issues = "https://github.com/avisheksharmacoder/microoflow/issues"
 
 [tool.hatch.build]
 # Guarantees all vanilla HTML/CSS/JS assets are included even if matched by .gitignore
