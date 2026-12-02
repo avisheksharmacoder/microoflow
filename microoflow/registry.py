@@ -10,7 +10,7 @@ from typing import Annotated, Any, Callable, Union, get_args, get_origin
 from pydantic import BaseModel, TypeAdapter
 from pydantic_core import PydanticUndefined
 
-from .views import _OutputView, find_view_classes
+from .views import _VIEW_CLASS_SET, _OutputView, find_view_classes
 
 MAX_PORTS_PER_SIDE = 5
 
@@ -170,6 +170,24 @@ def _validate_single_view_annotation(
         )
 
 
+def _is_framework_doc_base(base: type[Any]) -> bool:
+    if base is object or base is _OutputView or base in _VIEW_CLASS_SET:
+        return True
+    module = getattr(base, "__module__", "")
+    return module == "pydantic" or module.startswith("pydantic.") or module == "typing"
+
+
+def _extract_node_description(cls: type[BaseModel]) -> str:
+    """Return the cleaned node docstring, ignoring Pydantic and View mixin docs."""
+    for base in cls.__mro__:
+        if _is_framework_doc_base(base):
+            continue
+        raw_doc = base.__dict__.get("__doc__")
+        if isinstance(raw_doc, str):
+            return inspect.cleandoc(raw_doc)
+    return ""
+
+
 def _json_safe_default(value: Any) -> Any:
     if value is None or isinstance(value, (str, int, bool)):
         return value
@@ -296,7 +314,7 @@ class NodeRegistry:
         spec = NodeSpec(
             type_name=cls.__name__,
             cls=cls,
-            description=inspect.getdoc(cls) or "",
+            description=_extract_node_description(cls),
             inputs=inputs,
             outputs=outputs,
             is_async=inspect.iscoroutinefunction(execute_fn),

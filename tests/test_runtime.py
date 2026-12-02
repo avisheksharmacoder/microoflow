@@ -8,10 +8,10 @@ import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, create_model
 
 from microoflow import App, GraphError, NodeContractError
 from microoflow.graph import compile_graph
@@ -230,6 +230,75 @@ class TestRegistryContract:
         assert spec.inputs["input1"].type_kind == "bool"
         assert spec.outputs["output_count"].label == "count"
         assert spec.outputs["output_count"].type_kind == "int"
+
+    def test_node_docstring_is_optional_and_does_not_inherit_basemodel_docs(self) -> None:
+        class UndocumentedNode(BaseModel):
+            input_x: int = 1
+            output_y: int
+
+            def execute(self) -> None:
+                self.output_y = self.input_x
+
+        class DocumentedNode(BaseModel):
+            """
+            Multi-line summary.
+
+            Details here.
+            """
+
+            output_y: int
+
+            def execute(self) -> None:
+                self.output_y = 1
+
+        class UserBaseNode(BaseModel):
+            """Shared user base description."""
+
+        class InheritingUserNode(UserBaseNode):
+            output_y: int
+
+            def execute(self) -> None:
+                self.output_y = 2
+
+        class ClearedDocNode(UserBaseNode):
+            """   """
+
+            output_y: int
+
+            def execute(self) -> None:
+                self.output_y = 3
+
+        reg = NodeRegistry()
+        assert reg.register(UndocumentedNode).description == ""
+        assert reg.register(DocumentedNode).description == "Multi-line summary.\n\nDetails here."
+        assert reg.register(InheritingUserNode).description == "Shared user base description."
+        assert reg.register(ClearedDocNode).description == ""
+
+        T = TypeVar("T")
+
+        class PlainMixin:
+            pass
+
+        class MixinNoDocNode(PlainMixin, BaseModel):
+            output_y: int
+
+            def execute(self) -> None:
+                self.output_y = 4
+
+        class GenericBoxNode(BaseModel, Generic[T]):
+            input_v: T
+            output_v: T
+
+            def execute(self) -> None:
+                self.output_v = self.input_v
+
+        DynNode = create_model("DynNode", input_x=(int, 1), output_y=(int, ...))
+        DynNode.execute = lambda self: setattr(self, "output_y", self.input_x)  # type: ignore[attr-defined]
+
+        assert reg.register(MixinNoDocNode).description == ""
+        assert reg.register(GenericBoxNode).description == ""
+        assert reg.register(GenericBoxNode[int]).description == ""
+        assert reg.register(DynNode).description == ""
 
 
 # ---------------------------------------------------------------------------

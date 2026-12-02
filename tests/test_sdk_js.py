@@ -41,3 +41,7 @@ def test_js_canvas_sdk_viewport_minimap_and_node_menu() -> None:
 def test_js_output_renderers_and_viewer() -> None:
     _run_node_test(JS_TEST_DIR / "renderers.test.mjs")
 
+
+def test_js_workflows_panel() -> None:
+    _run_node_test(JS_TEST_DIR / "workflows_panel.test.mjs")
+

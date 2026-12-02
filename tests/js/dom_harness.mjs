@@ -513,6 +513,7 @@ export class MockElement {
   }
 
   click() {
+    if (this.disabled) return;
     this.dispatchEvent(createEvent("click", { button: 0, bubbles: true }));
   }
 
@@ -817,6 +818,9 @@ export function createStudioEnvironment({ stageRect: initialStageRect } = {}) {
     if (el.classList.contains("mf-node-menu")) {
       return { width: 120, height: 40 };
     }
+    if (el.classList.contains("mf-wire-delete-btn")) {
+      return { width: 30, height: 30 };
+    }
     return { width: 100, height: 30 };
   }
 
@@ -842,6 +846,12 @@ export function createStudioEnvironment({ stageRect: initialStageRect } = {}) {
         right: left + minimapCanvas.width,
         bottom: top + minimapCanvas.height,
       };
+    }
+    if (el.classList.contains("mf-wire-delete-btn")) {
+      const pos = parseTransformTranslate3dScale(el.style.transform);
+      const left = stageRect.left + pos.x;
+      const top = stageRect.top + pos.y;
+      return { left, top, width: 30, height: 30, right: left + 30, bottom: top + 30 };
     }
     const vp = parseTransformTranslate3dScale(worldEl.style.transform);
     const nodeEl = el.classList.contains("mf-node") ? el : el.closest(".mf-node");

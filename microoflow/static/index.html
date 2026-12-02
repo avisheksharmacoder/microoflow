@@ -31,6 +31,14 @@
         </div>
       </header>
 
+      <section id="saved-workflows-section" class="saved-workflows-section" aria-label="Saved Workflows">
+        <div class="saved-workflows-header">
+          <span class="saved-workflows-title">Saved Workflows</span>
+          <span id="saved-workflows-count" class="saved-workflows-count">0</span>
+        </div>
+        <div id="saved-workflows-list" class="saved-workflows-list"></div>
+      </section>
+
       <div class="pane-search-wrap">
         <input id="node-search" class="pane-search" type="search" placeholder="Filter registered nodes..." autocomplete="off" />
       </div>
@@ -70,14 +78,22 @@
           <span>Stop</span>
         </button>
         <span class="pill-divider"></span>
-        <button id="btn-save" class="icon-btn" title="Save Workflow JSON" aria-label="Save Workflow JSON">
+        <button id="btn-save-project" class="icon-btn" title="Save Workflow (Ctrl+S)" aria-label="Save Workflow">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+            <polyline points="17 21 17 13 7 13 7 21"></polyline>
+            <polyline points="7 3 7 8 15 8"></polyline>
+          </svg>
+        </button>
+        <span class="pill-divider"></span>
+        <button id="btn-save" class="icon-btn" title="Export Workflow JSON" aria-label="Export Workflow JSON">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
             <polyline points="7 10 12 15 17 10"></polyline>
             <line x1="12" y1="15" x2="12" y2="3"></line>
           </svg>
         </button>
-        <button id="btn-load" class="icon-btn" title="Load Workflow JSON" aria-label="Load Workflow JSON">
+        <button id="btn-load" class="icon-btn" title="Load Workflow JSON File" aria-label="Load Workflow JSON File">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
             <polyline points="17 8 12 3 7 8"></polyline>
@@ -273,6 +289,82 @@
 
       <footer class="settings-footer">
         <button id="ov-btn-done" type="button" class="pill-btn primary">Close</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <!-- Save / Rename Workflow Name Dialog -->
+  <dialog id="workflow-name-dialog" class="settings-dialog">
+    <form id="wf-name-form" class="settings-card wf-dialog-card" novalidate>
+      <header class="settings-header">
+        <h2 id="wf-name-title">Save Workflow</h2>
+        <button id="btn-wf-name-close" type="button" class="icon-btn" aria-label="Close Workflow Dialog">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </header>
+      <div class="settings-body">
+        <div class="ns-field-row">
+          <label class="ns-field-name" for="wf-name-input">Workflow Name</label>
+          <input id="wf-name-input" class="ns-input" type="text" placeholder="e.g. data_pipeline" autocomplete="off" />
+        </div>
+        <div id="wf-name-error" class="ns-error hidden"></div>
+      </div>
+      <footer class="settings-footer ns-footer">
+        <button id="btn-wf-name-cancel" type="button" class="text-btn">Cancel</button>
+        <button id="btn-wf-name-submit" type="submit" class="pill-btn primary">Save</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Two-Step Delete Workflow Confirmation Dialog -->
+  <dialog id="workflow-delete-dialog" class="settings-dialog">
+    <div class="settings-card wf-dialog-card">
+      <header class="settings-header">
+        <div class="wf-delete-head">
+          <h2 id="wf-delete-title">Delete Workflow</h2>
+          <span id="wf-delete-step-badge" class="wf-step-badge">Step 1 of 2</span>
+        </div>
+        <button id="btn-wf-delete-close" type="button" class="icon-btn" aria-label="Close Delete Confirmation">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </header>
+      <div class="settings-body">
+        <p id="wf-delete-message" class="wf-delete-message"></p>
+      </div>
+      <footer class="settings-footer ns-footer">
+        <button id="btn-wf-delete-cancel" type="button" class="text-btn">Cancel</button>
+        <button id="btn-wf-delete-confirm" type="button" class="pill-btn danger">Continue</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <!-- Save Choice Dialog (after clearing an active workflow and rebuilding) -->
+  <dialog id="workflow-save-choice-dialog" class="settings-dialog">
+    <div class="settings-card wf-dialog-card">
+      <header class="settings-header">
+        <h2>Save Changes</h2>
+        <button id="btn-wf-choice-close" type="button" class="icon-btn" aria-label="Close Save Options">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </header>
+      <div class="settings-body">
+        <p id="wf-choice-message" class="wf-delete-message"></p>
+      </div>
+      <footer class="settings-footer ns-footer">
+        <button id="btn-wf-choice-cancel" type="button" class="text-btn">Cancel</button>
+        <div class="ns-footer-right">
+          <button id="btn-wf-choice-new" type="button" class="pill-btn secondary">Save as New</button>
+          <button id="btn-wf-choice-overwrite" type="button" class="pill-btn primary">Save to Current</button>
+        </div>
       </footer>
     </div>
   </dialog>

@@ -62,7 +62,7 @@ Every Microoflow node is a standard `pydantic.BaseModel` subclass inspected at `
 | :--- | :--- |
 | **Base class** | Must inherit from `pydantic.BaseModel`. |
 | **Node type name** | `cls.__name__` becomes the node's unique `type_name` in the registry, palette, and `.flow.json` files. Re-registering a class with the same name overwrites the previous definition. |
-| **Node description** | The class docstring (`inspect.getdoc(cls)`) is displayed in the Studio left palette and is searchable in the palette filter. |
+| **Node description** | Optional class docstring (cleaned via `inspect.cleandoc`) displayed in the Studio left palette and searchable in the palette filter. Omitting it leaves the description empty instead of inheriting `BaseModel` or `*View` docs. |
 | **Required method** | Must define a callable `execute(self)` method (`def execute(self):` or `async def execute(self):`). |
 
 ### 2.2 Fields as Input & Output Ports
@@ -379,6 +379,7 @@ Workflow files saved from the Studio or passed to `app.run_file()` / `POST /api/
 Microoflow Studio runs in the browser at `http://<host>:<port>` with zero build tooling.
 
 ### 8.1 Left Palette Pane
+- **Saved Workflows (top list):** Lists `<name>.flow.json` workflows stored in the project's `saved_workflows/` folder (showing up to 3 items at once with scrolling). Click an item to load it onto the canvas, click the pencil icon to rename it, or click the trash icon to delete it permanently after a 2-step confirmation.
 - **Search:** Type in `"Filter registered nodes..."` to filter nodes by class name or docstring description.
 - **Spawn nodes:** Drag a node card onto the canvas, or **double-click** a card to spawn it at the center of the current viewport.
 - **Collapse / Expand:** Click `<` in the pane header to collapse the palette and maximize canvas space; use the floating top-left `>` button to expand it again.
@@ -391,12 +392,12 @@ Microoflow Studio runs in the browser at `http://<host>:<port>` with zero build 
 - **Wire ports:** Drag from a right-side output socket to a left-side input socket (magnetic snap activates within 22px for valid connections; incompatible or cyclic targets pulse red and display an error toast).
 - **Rewire an input:** Drag an already-wired input socket to detach the existing wire and re-route it from its original output.
 - **Edit inline inputs:** Unwired inputs render inline controls (`checkbox` for `bool`, `number` for `int`/`float`, `text` for `str`/`list`/`dict`/`any`). Wired inputs hide their inline control and show `connected`.
-- **Select & delete:** Click a node or wire to select it, then press `Delete` or `Backspace` to remove it (disabled when typing inside inputs or when the canvas is locked).
+- **Select & delete:** Click a node or wire to select it, then press `Delete` or `Backspace` to remove it (disabled when typing inside inputs or when the canvas is locked). You can also right-click directly on a wire to open a round delete icon at the clicked point and click it to delete the connection.
 - **Lock editing:** Toggle the bottom-left padlock icon to prevent accidental adding, moving, wiring, or deleting on the canvas while keeping pan/zoom and Run active.
 
 ### 8.3 Running, Node Context Menu, Logs & Hot Reload
 - **Run / Stop (top-right pill):** Click **Run** to execute the canvas graph (`POST /api/run`). While running, the button turns into **Stop** (`POST /api/stop`).
-- **Save / Load (top-right pill):** Download the current canvas as `workflow.flow.json`, or load an existing `.json` workflow file onto the canvas.
+- **Save / Export / Load (top-right pill):** Click the **Save** icon (or press `Ctrl+S` / `Cmd+S`) to save the canvas directly into `<project_root>/saved_workflows/<name>.flow.json` (prompts for a name on first save, then overwrites on subsequent saves). Use **Export** to download a standalone `.flow.json` file, or **Load** to pick a local `.json` file from disk.
 - **Right-click Node Mini-Menu & Double-Click Settings:** Double-clicking a node card (outside inline inputs, sockets, and output view panels) opens the **Node Settings** modal directly. Right-clicking a node card (outside editable text inputs) opens a floating action pill above the node with three actions:
   - **Run Node:** Executes only that node and its upstream dependencies (`target_node_id`).
   - **Node Settings:** Opens the **Node Settings** modal showing the node's docstring, `wired (<source_id>)` / `required` badges, and type-appropriate editors (including multi-line `<textarea>` for `list`/`dict` JSON or long text). Validates JSON before applying; **Apply** updates only that node instance while new nodes keep Python base defaults, and **Reset to Defaults** restores Python defaults.
@@ -421,6 +422,11 @@ Microoflow Studio runs in the browser at `http://<host>:<port>` with zero build 
 | `GET /api/inspect/{run_id}/{node_id}` | `200 OK` / `404 Not Found` | Returns full serialized outputs (100,000-char cap; `bytes`/`bytearray` summarized as `<bytes N bytes>`), `stdout`, `stderr`, `duration_ms`, `status`, and `error` for the active run's node. |
 | `POST /api/run` | `202 Accepted` / `400 Bad Request` | Accepts workflow JSON (`nodes`, `edges`, optional `target_node_id`), validates and compiles the graph, starts background execution, and returns `{"run_id": "..."}` (or `{"error": "..."}` on `GraphError` / `NodeContractError` / invalid JSON). |
 | `POST /api/stop` | `200 OK` JSON | Signals cancellation for the active run and returns `{"stopped": true \| false}`. |
+| `GET /api/workflows` | `200 OK` JSON | Lists saved project workflows from `saved_workflows/` (`{"workflows": [{"name": "...", "filename": "...", "updated_at": ...}]}`). |
+| `GET /api/workflows/{name}` | `200 OK` / `400` / `404` | Loads a named `.flow.json` workflow from `saved_workflows/`. |
+| `POST /api/workflows/save` | `200 OK` / `400` / `409` | Saves `{"name": "...", "workflow": {...}, "overwrite": true \| false}` into `saved_workflows/<name>.flow.json`. |
+| `POST /api/workflows/rename` | `200 OK` / `400` / `404` / `409` | Renames `{"old_name": "...", "new_name": "..."}` inside `saved_workflows/`. |
+| `POST /api/workflows/delete` | `200 OK` / `400` / `404` | Deletes `{"name": "..."}` from `saved_workflows/`. |
 
 ### SSE Event Payloads (`GET /api/events`)
 

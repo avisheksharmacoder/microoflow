@@ -57,15 +57,19 @@ class TestViewRegistrationContract:
 
         assert s1.view_kind == "markdown"
         assert s1.view_input_port == "input_html"
+        assert s1.description == "Markdown view with custom input field name."
         assert s1.outputs == {}
         assert s2.view_kind == "markdown"
         assert s2.view_input_port == "input_body"
+        assert s2.description == ""
         assert s2.inputs["input_body"].default == "# default"
         assert s3.view_kind == "html"
         assert s3.view_input_port == "input_html"
+        assert s3.description == ""
         assert s3.outputs == {}
         assert s4.view_kind == "html"
         assert s4.view_input_port == "input_markup"
+        assert s4.description == ""
         assert s4.inputs["input_markup"].default == "<p>ok</p>"
 
     def test_all_seven_view_classes_register_with_expected_kinds(self) -> None:

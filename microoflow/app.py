@@ -20,6 +20,7 @@ from .reloader import (
 )
 from .runner import RunContext, WorkflowRunner
 from .server import MicrooflowHTTPServer
+from .workflows import WorkflowStore, resolve_project_root
 
 
 def _resolve_reload_target() -> tuple[list[str] | None, Path | None]:
@@ -55,6 +56,8 @@ class App:
         title: str = "Microoflow Studio",
         host: str = "127.0.0.1",
         port: int = 8765,
+        *,
+        workflows_dir: str | Path | None = None,
     ) -> None:
         self.title = title
         self.host = host
@@ -63,6 +66,20 @@ class App:
         self.bus = EventBus()
         self.runner = WorkflowRunner(self.registry, self.bus)
         self._static_dir = Path(__file__).parent / "static"
+        self._has_explicit_workflows_dir = workflows_dir is not None
+        self.project_root = resolve_project_root()
+        resolved_wf_dir = (
+            Path(workflows_dir).resolve()
+            if workflows_dir is not None
+            else (self.project_root / "saved_workflows").resolve()
+        )
+        self.workflow_store = WorkflowStore(resolved_wf_dir)
+
+    def set_project_root(self, root: str | Path) -> None:
+        """Updates the project root and default saved_workflows directory."""
+        self.project_root = Path(root).resolve()
+        if not self._has_explicit_workflows_dir:
+            self.workflow_store.set_workflows_dir(self.project_root / "saved_workflows")
 
     def register(self, *node_classes: type[BaseModel]) -> App:
         for cls in node_classes:
@@ -106,6 +123,7 @@ class App:
                 runner=self.runner,
                 bus=self.bus,
                 static_dir=self._static_dir,
+                workflow_store=self.workflow_store,
             )
         except OSError as exc:
             print(

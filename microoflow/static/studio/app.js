@@ -5,6 +5,7 @@ import { OutputViewerDialog } from "../sdk/output_viewer.js";
 import { VIEW_META } from "../sdk/renderers/base.js";
 import { GraphStore } from "../sdk/store.js";
 import { ViewportController } from "../sdk/viewport.js";
+import { WorkflowsPanel } from "../sdk/workflows_panel.js";
 
 const SETTINGS_KEY = "microoflow_settings_v1";
 const HOT_STATE_KEY = "microoflow_hot_state_v1";
@@ -19,6 +20,8 @@ const el = {
   btnSettingsCollapsed: document.getElementById("btn-settings-collapsed"),
   nodeSearch: document.getElementById("node-search"),
   paletteList: document.getElementById("palette-list"),
+  savedWorkflowsList: document.getElementById("saved-workflows-list"),
+  savedWorkflowsCount: document.getElementById("saved-workflows-count"),
 
   stage: document.getElementById("canvas-stage"),
   world: document.getElementById("canvas-world"),
@@ -30,6 +33,7 @@ const el = {
 
   btnRun: document.getElementById("btn-run"),
   btnStop: document.getElementById("btn-stop"),
+  btnSaveProject: document.getElementById("btn-save-project"),
   btnSave: document.getElementById("btn-save"),
   btnLoad: document.getElementById("btn-load"),
   fileLoadInput: document.getElementById("file-load-input"),
@@ -53,6 +57,9 @@ const el = {
   settingsDialog: document.getElementById("settings-dialog"),
   nodeSettingsDialog: document.getElementById("node-settings-dialog"),
   outputViewerDialog: document.getElementById("output-viewer-dialog"),
+  workflowNameDialog: document.getElementById("workflow-name-dialog"),
+  workflowDeleteDialog: document.getElementById("workflow-delete-dialog"),
+  workflowSaveChoiceDialog: document.getElementById("workflow-save-choice-dialog"),
   themeToggle: document.getElementById("theme-toggle"),
   fontSelect: document.getElementById("font-select"),
   toast: document.getElementById("toast"),
@@ -112,6 +119,25 @@ const nodeMenu = new NodeMenu({
   canvasSDK,
   onRunNode: (nodeId) => runWorkflow(nodeId),
   onOpenSettings: (nodeId) => nodeSettingsDialog.open(nodeId),
+  onNotify: showToast,
+});
+
+function loadGraphAndRefresh(payload) {
+  store.loadJSON(payload);
+  requestAnimationFrame(() => {
+    canvasSDK.refreshAllEdges();
+    minimap.scheduleDraw();
+  });
+}
+
+const workflowsPanel = new WorkflowsPanel({
+  listEl: el.savedWorkflowsList,
+  countEl: el.savedWorkflowsCount,
+  nameDialogEl: el.workflowNameDialog,
+  deleteDialogEl: el.workflowDeleteDialog,
+  saveChoiceDialogEl: el.workflowSaveChoiceDialog,
+  store,
+  onLoadWorkflowData: loadGraphAndRefresh,
   onNotify: showToast,
 });
 
@@ -347,16 +373,35 @@ function appendLogEntry({ status, title, meta, detail }) {
 
 /* ---------------- Save / Load Workflow JSON ---------------- */
 
+el.btnSaveProject.addEventListener("click", () => workflowsPanel.triggerSave());
+
+window.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    const anyBlockingModalOpen =
+      el.settingsDialog.open ||
+      el.nodeSettingsDialog.open ||
+      el.outputViewerDialog.open ||
+      el.workflowNameDialog.open ||
+      el.workflowDeleteDialog.open ||
+      el.workflowSaveChoiceDialog.open;
+    if (!anyBlockingModalOpen) {
+      workflowsPanel.triggerSave();
+    }
+  }
+});
+
 el.btnSave.addEventListener("click", () => {
   const json = JSON.stringify(store.toJSON(), null, 2);
   const blob = new Blob([json], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = "workflow.flow.json";
+  const baseName = workflowsPanel.activeName || workflowsPanel.suggestedName || "workflow";
+  a.download = `${baseName}.flow.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  showToast("Saved workflow.flow.json");
+  showToast(`Exported ${baseName}.flow.json`);
 });
 
 el.btnLoad.addEventListener("click", () => el.fileLoadInput.click());
@@ -365,13 +410,14 @@ el.fileLoadInput.addEventListener("change", async () => {
   const file = el.fileLoadInput.files?.[0];
   el.fileLoadInput.value = "";
   if (!file) return;
+  if (store.running) {
+    showToast("Stop the active run before loading another workflow.", "error");
+    return;
+  }
   try {
     const text = await file.text();
-    store.loadJSON(JSON.parse(text));
-    requestAnimationFrame(() => {
-      canvasSDK.refreshAllEdges();
-      minimap.scheduleDraw();
-    });
+    loadGraphAndRefresh(JSON.parse(text));
+    workflowsPanel.setExternalLoad(file.name);
     showToast(`Loaded ${file.name}`);
   } catch (err) {
     showToast(`Load failed: ${err.message}`, "error");
@@ -442,6 +488,8 @@ function saveHotState() {
         graph: store.toJSON(),
         viewport: { x: viewport.x, y: viewport.y, scale: viewport.scale },
         locked: store.locked,
+        activeWorkflowName: workflowsPanel.activeName,
+        needsSaveTargetChoice: workflowsPanel._needsSaveTargetChoice,
       })
     );
   } catch {
@@ -472,6 +520,11 @@ function restoreHotState() {
       }
       if (saved.locked) {
         store.setLocked(true);
+      }
+      if (saved.activeWorkflowName) {
+        workflowsPanel.setActiveName(saved.activeWorkflowName, {
+          needsSaveTargetChoice: Boolean(saved.needsSaveTargetChoice),
+        });
       }
       requestAnimationFrame(() => {
         canvasSDK.refreshAllEdges();
@@ -518,6 +571,7 @@ async function handleBackendReload(newBootId) {
     }
     const summary = store.syncSchemas(data.nodes || []);
     renderPalette(el.nodeSearch.value);
+    await workflowsPanel.refresh();
     el.logRunMeta.textContent = "Reloaded";
 
     const notes = [];
@@ -675,6 +729,7 @@ async function boot() {
     }
     store.setSchemas(data.nodes || []);
     renderPalette();
+    await workflowsPanel.refresh();
     if (restoreHotState()) {
       showToast("UI reloaded");
     }

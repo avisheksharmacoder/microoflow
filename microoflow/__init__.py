@@ -14,6 +14,7 @@ from .views import (
     MarkdownView,
     TableView,
 )
+from .workflows import WorkflowStorageError, WorkflowStore
 
 try:
     __version__ = version("microoflow")
@@ -34,5 +35,7 @@ __all__ = [
     "NodeRunRecord",
     "RunContext",
     "TableView",
+    "WorkflowStorageError",
+    "WorkflowStore",
     "__version__",
 ]

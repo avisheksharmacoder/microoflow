@@ -660,3 +660,180 @@ test("Bulk load (250 nodes, 400 edges) accuracy & steady-state DOM read/query pe
     ctx.env.dispose();
   }
 });
+
+test("CanvasSDK wire interactions: one-click select and right-click round delete button at exact cursor position", () => {
+  const ctx = setupStudio();
+  try {
+    const { env, store, viewport, canvasSDK, nodeMenu, notifications } = ctx;
+    const n1 = store.addNode("Source", 100, 120);
+    const n2 = store.addNode("DualIn", 500, 140);
+    const { edge: e1 } = store.addEdge(n1.id, "output_text", n2.id, "input_a");
+    const { edge: e2 } = store.addEdge(n1.id, "output_text", n2.id, "input_b");
+    env.flushAllRaf();
+
+    const deleteBtn = env.stageEl.querySelector(".mf-wire-delete-btn");
+    assert.ok(deleteBtn, "Round wire delete button should be mounted inside stageEl");
+    assert.equal(deleteBtn.classList.contains("hidden"), true);
+
+    // 1. One-click selects the wire and does NOT open the right-click delete button
+    const e1Entry = canvasSDK.edgeEls.get(e1.id);
+    e1Entry.hit.dispatchEvent(createEvent("pointerdown", { button: 0, clientX: 520, clientY: 180, target: e1Entry.hit }));
+    e1Entry.hit.dispatchEvent(createEvent("click", { button: 0, clientX: 520, clientY: 180, target: e1Entry.hit }));
+    assert.deepEqual(store.selected, { kind: "edge", id: e1.id });
+    assert.equal(e1Entry.group.classList.contains("selected"), true);
+    assert.equal(deleteBtn.classList.contains("hidden"), true);
+
+    // Clicking empty stage deselects
+    env.stageEl.dispatchEvent(createEvent("pointerdown", { button: 0, target: env.stageEl }));
+    assert.equal(store.selected, null);
+    assert.equal(e1Entry.group.classList.contains("selected"), false);
+
+    // 2. Plain click event on another wire selects it
+    const e2Entry = canvasSDK.edgeEls.get(e2.id);
+    e2Entry.hit.dispatchEvent(createEvent("click", { button: 0, clientX: 540, clientY: 220, target: e2Entry.hit }));
+    assert.deepEqual(store.selected, { kind: "edge", id: e2.id });
+    assert.equal(e2Entry.group.classList.contains("selected"), true);
+
+    // 3. Right-click on exact wire position opens round delete icon centered at that exact point
+    const clickX = 584;
+    const clickY = 216;
+    const ctxEvt = createEvent("contextmenu", { button: 2, clientX: clickX, clientY: clickY, target: e1Entry.hit });
+    e1Entry.hit.dispatchEvent(ctxEvt);
+    assert.equal(ctxEvt.defaultPrevented, true);
+    assert.deepEqual(store.selected, { kind: "edge", id: e1.id });
+    assert.equal(deleteBtn.classList.contains("hidden"), false);
+    assert.equal(deleteBtn.disabled, false);
+
+    const rect1 = deleteBtn.getBoundingClientRect();
+    assert.equal(rect1.width, 30);
+    assert.equal(rect1.height, 30);
+    assert.ok(Math.abs(rect1.left + rect1.width / 2 - clickX) <= 1);
+    assert.ok(Math.abs(rect1.top + rect1.height / 2 - clickY) <= 1);
+
+    // Pan & zoom keeps round delete button anchored to the exact world point on the wire
+    const worldAnchor = viewport.clientToWorld(clickX, clickY);
+    viewport.setTransform(48, -32, 1.5);
+    const stageRect = env.getStageRectValues();
+    const expectedScreenX = stageRect.left + worldAnchor.x * viewport.scale + viewport.x;
+    const expectedScreenY = stageRect.top + worldAnchor.y * viewport.scale + viewport.y;
+    const rectZoomed = deleteBtn.getBoundingClientRect();
+    assert.ok(Math.abs(rectZoomed.left + rectZoomed.width / 2 - expectedScreenX) <= 1);
+    assert.ok(Math.abs(rectZoomed.top + rectZoomed.height / 2 - expectedScreenY) <= 1);
+
+    // 4. Clicking the round delete button deletes e1 and restores unwired input state
+    deleteBtn.click();
+    env.flushAllRaf();
+    assert.equal(store.edges.has(e1.id), false);
+    assert.equal(deleteBtn.classList.contains("hidden"), true);
+    assert.equal(store.selected, null);
+    assert.equal(
+      canvasSDK.nodeEls.get(n2.id).querySelector('.mf-port-row.in[data-port-name="input_a"]').classList.contains("wired"),
+      false
+    );
+    assert.equal(store.edges.has(e2.id), true);
+
+    // 5. Dismissal flows: left-click wire, Escape, outside click, node move, node context menu
+    viewport.reset();
+    e2Entry.hit.dispatchEvent(createEvent("contextmenu", { button: 2, clientX: 600, clientY: 250, target: e2Entry.hit }));
+    assert.equal(deleteBtn.classList.contains("hidden"), false);
+
+    // Left-click on the wire closes delete button while keeping wire selected
+    e2Entry.hit.dispatchEvent(createEvent("pointerdown", { button: 0, clientX: 600, clientY: 250, target: e2Entry.hit }));
+    assert.equal(deleteBtn.classList.contains("hidden"), true);
+    assert.deepEqual(store.selected, { kind: "edge", id: e2.id });
+
+    // Escape closes it (even when locked)
+    e2Entry.hit.dispatchEvent(createEvent("contextmenu", { button: 2, clientX: 600, clientY: 250, target: e2Entry.hit }));
+    assert.equal(deleteBtn.classList.contains("hidden"), false);
+    env.window.dispatchEvent(createEvent("keydown", { key: "Escape" }));
+    assert.equal(deleteBtn.classList.contains("hidden"), true);
+
+    // Outside pointerdown closes it
+    e2Entry.hit.dispatchEvent(createEvent("contextmenu", { button: 2, clientX: 600, clientY: 250, target: e2Entry.hit }));
+    assert.equal(deleteBtn.classList.contains("hidden"), false);
+    env.window.dispatchEvent(createEvent("pointerdown", { button: 0, target: env.document.body }));
+    assert.equal(deleteBtn.classList.contains("hidden"), true);
+
+    // Moving a connected node closes it
+    e2Entry.hit.dispatchEvent(createEvent("contextmenu", { button: 2, clientX: 600, clientY: 250, target: e2Entry.hit }));
+    assert.equal(deleteBtn.classList.contains("hidden"), false);
+    store.moveNode(n1.id, 130, 140);
+    assert.equal(deleteBtn.classList.contains("hidden"), true);
+
+    // Right-clicking a node opens NodeMenu and closes the wire delete button
+    e2Entry.hit.dispatchEvent(createEvent("contextmenu", { button: 2, clientX: 600, clientY: 250, target: e2Entry.hit }));
+    assert.equal(deleteBtn.classList.contains("hidden"), false);
+    const n1Header = canvasSDK.nodeEls.get(n1.id).querySelector(".mf-node-header");
+    n1Header.dispatchEvent(createEvent("contextmenu", { button: 2, target: n1Header }));
+    assert.equal(deleteBtn.classList.contains("hidden"), true);
+    assert.equal(nodeMenu.el.classList.contains("hidden"), false);
+    nodeMenu.close();
+
+    // 6. Locked canvas disables the round delete button and prevents deletion until unlocked
+    store.setLocked(true);
+    e2Entry.hit.dispatchEvent(createEvent("contextmenu", { button: 2, clientX: 600, clientY: 250, target: e2Entry.hit }));
+    assert.equal(deleteBtn.classList.contains("hidden"), false);
+    assert.equal(deleteBtn.disabled, true);
+    deleteBtn.click();
+    // Also verify direct click event dispatch while locked cannot remove the wire
+    deleteBtn.dispatchEvent(createEvent("click", { button: 0, target: deleteBtn }));
+    assert.equal(store.edges.has(e2.id), true);
+    assert.ok(notifications.some((n) => n.kind === "error" && /unlock/i.test(n.msg)));
+
+    store.setLocked(false);
+    assert.equal(deleteBtn.disabled, false);
+    deleteBtn.click();
+    assert.equal(store.edges.has(e2.id), false);
+    assert.equal(deleteBtn.classList.contains("hidden"), true);
+
+    // 7. Edge cases: inline input click closes delete button, switching wires, clamping, offscreen hide, wire replacement
+    const { edge: eA } = store.addEdge(n1.id, "output_text", n2.id, "input_a");
+    const { edge: eB } = store.addEdge(n1.id, "output_text", n2.id, "input_b");
+    env.flushAllRaf();
+    const eAEntry = canvasSDK.edgeEls.get(eA.id);
+    const eBEntry = canvasSDK.edgeEls.get(eB.id);
+
+    // Clicking an inline input or checkbox on a node dismisses the wire delete button
+    eAEntry.hit.dispatchEvent(createEvent("contextmenu", { button: 2, clientX: 540, clientY: 190, target: eAEntry.hit }));
+    assert.equal(deleteBtn.classList.contains("hidden"), false);
+    const inlineInput = canvasSDK.nodeEls.get(n1.id).querySelector(".mf-port-input");
+    inlineInput.dispatchEvent(createEvent("pointerdown", { button: 0, target: inlineInput }));
+    assert.equal(deleteBtn.classList.contains("hidden"), true);
+
+    eAEntry.hit.dispatchEvent(createEvent("contextmenu", { button: 2, clientX: 540, clientY: 190, target: eAEntry.hit }));
+    assert.equal(deleteBtn.classList.contains("hidden"), false);
+    const inlineCheckbox = canvasSDK.nodeEls.get(n1.id).querySelector(".mf-port-checkbox");
+    inlineCheckbox.dispatchEvent(createEvent("pointerdown", { button: 0, target: inlineCheckbox }));
+    assert.equal(deleteBtn.classList.contains("hidden"), true);
+
+    // Right-clicking wire eA then immediately right-clicking wire eB switches target & position
+    eAEntry.hit.dispatchEvent(createEvent("contextmenu", { button: 2, clientX: 500, clientY: 180, target: eAEntry.hit }));
+    eBEntry.hit.dispatchEvent(createEvent("contextmenu", { button: 2, clientX: 640, clientY: 270, target: eBEntry.hit }));
+    assert.deepEqual(store.selected, { kind: "edge", id: eB.id });
+    const rectSwitch = deleteBtn.getBoundingClientRect();
+    assert.ok(Math.abs(rectSwitch.left + rectSwitch.width / 2 - 640) <= 1);
+    assert.ok(Math.abs(rectSwitch.top + rectSwitch.height / 2 - 270) <= 1);
+
+    // Panning wire click point offscreen hides button (visibility: hidden), panning back restores visible
+    viewport.setTransform(-2000, 0, 1);
+    assert.equal(deleteBtn.style.visibility, "hidden");
+    viewport.reset();
+    assert.equal(deleteBtn.style.visibility, "visible");
+
+    // Stage-edge clamping keeps round button within [4, stageWidth - 34]
+    const sr = env.getStageRectValues();
+    eBEntry.hit.dispatchEvent(createEvent("contextmenu", { button: 2, clientX: sr.left + 2, clientY: sr.top + 2, target: eBEntry.hit }));
+    const clampedRect = deleteBtn.getBoundingClientRect();
+    assert.equal(clampedRect.left, sr.left + 4);
+    assert.equal(clampedRect.top, sr.top + 4);
+
+    // Replacing an existing edge (via addEdge from another compatible source on same target port) closes the delete button
+    const n3 = store.addNode("Source", 100, 340);
+    env.flushAllRaf();
+    const resReplace = store.addEdge(n3.id, "output_text", n2.id, "input_b");
+    assert.equal(resReplace.ok, true);
+    assert.equal(deleteBtn.classList.contains("hidden"), true);
+  } finally {
+    ctx.env.dispose();
+  }
+});

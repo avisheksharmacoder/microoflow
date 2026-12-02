@@ -15,6 +15,7 @@ from .events import EventBus
 from .graph import GraphError
 from .registry import NodeContractError, NodeRegistry
 from .runner import WorkflowRunner
+from .workflows import WorkflowStorageError, WorkflowStore
 
 MAX_REQUEST_BODY_BYTES = 32 * 1024 * 1024
 
@@ -42,6 +43,7 @@ class MicrooflowHTTPServer(ThreadingHTTPServer):
         bus: EventBus,
         static_dir: Path,
         boot_id: str | None = None,
+        workflow_store: WorkflowStore | None = None,
     ) -> None:
         self.studio_title = title
         self.registry = registry
@@ -49,6 +51,7 @@ class MicrooflowHTTPServer(ThreadingHTTPServer):
         self.bus = bus
         self.static_dir = static_dir.resolve()
         self.boot_id = boot_id or uuid.uuid4().hex[:8]
+        self.workflow_store = workflow_store
         self._closing = threading.Event()
         super().__init__(server_address, MicrooflowRequestHandler)
 
@@ -99,6 +102,33 @@ class MicrooflowRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Run record not found."})
             return
 
+        if path == "/api/workflows":
+            if self.server.workflow_store is None:
+                self._send_json(HTTPStatus.OK, {"workflows": []})
+                return
+            self._send_json(
+                HTTPStatus.OK, {"workflows": self.server.workflow_store.list_workflows()}
+            )
+            return
+
+        if path.startswith("/api/workflows/"):
+            if self.server.workflow_store is None:
+                self._send_json(
+                    HTTPStatus.NOT_FOUND, {"error": "Workflow storage is disabled."}
+                )
+                return
+            raw_name = unquote(path[len("/api/workflows/") :])
+            if "/" in raw_name:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid workflow name."})
+                return
+            try:
+                data = self.server.workflow_store.load_workflow(raw_name)
+            except WorkflowStorageError as exc:
+                self._send_json(HTTPStatus(exc.status_code), {"error": str(exc)})
+                return
+            self._send_json(HTTPStatus.OK, data)
+            return
+
         self._serve_static(path)
 
     def do_POST(self) -> None:
@@ -120,6 +150,44 @@ class MicrooflowRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/stop":
             stopped = self.server.runner.stop()
             self._send_json(HTTPStatus.OK, {"stopped": stopped})
+            return
+
+        if path in (
+            "/api/workflows/save",
+            "/api/workflows/rename",
+            "/api/workflows/delete",
+        ):
+            if self.server.workflow_store is None:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST, {"error": "Workflow storage is disabled."}
+                )
+                return
+            body = self._read_json_body()
+            if body is None:
+                return
+            try:
+                if path == "/api/workflows/save":
+                    overwrite_raw = body.get("overwrite", True)
+                    if not isinstance(overwrite_raw, bool):
+                        raise WorkflowStorageError(
+                            "'overwrite' must be a boolean.", status_code=400
+                        )
+                    result = self.server.workflow_store.save_workflow(
+                        body.get("name"),
+                        body.get("workflow"),
+                        overwrite=overwrite_raw,
+                    )
+                elif path == "/api/workflows/rename":
+                    result = self.server.workflow_store.rename_workflow(
+                        body.get("old_name"),
+                        body.get("new_name"),
+                    )
+                else:
+                    result = self.server.workflow_store.delete_workflow(body.get("name"))
+            except WorkflowStorageError as exc:
+                self._send_json(HTTPStatus(exc.status_code), {"error": str(exc)})
+                return
+            self._send_json(HTTPStatus.OK, result)
             return
 
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown endpoint."})

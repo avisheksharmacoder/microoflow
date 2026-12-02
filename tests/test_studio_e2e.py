@@ -523,3 +523,420 @@ class TestStudioDragDropE2E:
             server.shutdown()
             server.server_close()
             thread.join(timeout=2.0)
+
+    def test_wire_click_selects_and_right_click_round_delete_removes_link(
+        self, tmp_path: Path
+    ) -> None:
+        playwright = pytest.importorskip("playwright.sync_api")
+        server, base_url, thread = _start_studio_server()
+
+        try:
+            with playwright.sync_playwright() as p:
+                try:
+                    browser = p.chromium.launch(channel="chrome", headless=True)
+                except Exception as exc:
+                    pytest.skip(f"Chrome browser unavailable for E2E test: {exc}")
+
+                page = browser.new_page(viewport={"width": 1280, "height": 800})
+                errors: list[str] = []
+                page.on("pageerror", lambda err: errors.append(f"pageerror: {err}"))
+                page.on(
+                    "console",
+                    lambda msg: errors.append(f"console.error: {msg.text}")
+                    if msg.type == "error"
+                    else None,
+                )
+                page.goto(base_url, wait_until="networkidle")
+
+                flow_path = tmp_path / "wires.flow.json"
+                flow_path.write_text(
+                    json.dumps(
+                        {
+                            "version": 1,
+                            "nodes": [
+                                {"id": "n1", "type": "SourceNode", "x": 80, "y": 140, "values": {}},
+                                {"id": "n2", "type": "TransformNode", "x": 520, "y": 100, "values": {}},
+                                {"id": "n3", "type": "TransformNode", "x": 520, "y": 380, "values": {}},
+                            ],
+                            "edges": [
+                                {
+                                    "id": "e1",
+                                    "source": "n1",
+                                    "source_port": "output_text",
+                                    "target": "n2",
+                                    "target_port": "input_a",
+                                },
+                                {
+                                    "id": "e2",
+                                    "source": "n1",
+                                    "source_port": "output_text",
+                                    "target": "n3",
+                                    "target_port": "input_a",
+                                },
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                page.locator("#file-load-input").set_input_files(str(flow_path))
+                page.wait_for_function(
+                    "() => document.querySelectorAll('#wire-edges .wire-group').length === 2",
+                    timeout=5000,
+                )
+
+                def _wire_screen_point(edge_id: str, ratio: float) -> dict[str, float]:
+                    return page.evaluate(
+                        """([eid, t]) => {
+                          const vis = document.querySelector(`#wire-edges .wire-group[data-edge-id="${eid}"] .wire-visible`);
+                          const world = document.getElementById("canvas-world");
+                          const stage = document.getElementById("canvas-stage");
+                          const sr = stage.getBoundingClientRect();
+                          const tr = /translate3d\\(\\s*([-\\d.]+)px\\s*,\\s*([-\\d.]+)px/.exec(world.style.transform || "");
+                          const sc = /scale\\(\\s*([-\\d.]+)\\s*\\)/.exec(world.style.transform || "");
+                          const vx = tr ? Number(tr[1]) : 0;
+                          const vy = tr ? Number(tr[2]) : 0;
+                          const vs = sc ? Number(sc[1]) : 1;
+                          const pt = vis.getPointAtLength(vis.getTotalLength() * t);
+                          return { x: sr.left + vx + pt.x * vs, y: sr.top + vy + pt.y * vs };
+                        }""",
+                        [edge_id, ratio],
+                    )
+
+                delete_btn = page.locator(".mf-wire-delete-btn")
+
+                # 1. Single left-click on e1 selects it without opening the delete icon
+                p_sel = _wire_screen_point("e1", 0.35)
+                page.mouse.click(p_sel["x"], p_sel["y"])
+                assert page.locator('#wire-edges .wire-group[data-edge-id="e1"]').evaluate(
+                    "el => el.classList.contains('selected')"
+                )
+                assert delete_btn.evaluate("el => el.classList.contains('hidden')")
+
+                # 2. Right-click at an exact off-center point on e1 shows round delete icon centered there
+                p_ctx = _wire_screen_point("e1", 0.72)
+                page.mouse.click(p_ctx["x"], p_ctx["y"], button="right")
+                delete_btn.wait_for(state="visible", timeout=3000)
+
+                btn_box = delete_btn.bounding_box()
+                assert btn_box is not None
+                assert abs(btn_box["width"] - btn_box["height"]) < 0.5
+                assert abs((btn_box["x"] + btn_box["width"] / 2) - p_ctx["x"]) <= 2.0
+                assert abs((btn_box["y"] + btn_box["height"] / 2) - p_ctx["y"]) <= 2.0
+                assert delete_btn.evaluate("el => getComputedStyle(el).borderRadius") in ("999px", "50%")
+                assert delete_btn.evaluate("el => getComputedStyle(el).backgroundColor") == "rgba(255, 92, 114, 0.5)"
+
+                # 3. Clicking the round delete icon removes e1 and restores unwired state on n2.input_a
+                delete_btn.click()
+                page.wait_for_function(
+                    "() => document.querySelectorAll('#wire-edges .wire-group').length === 1",
+                    timeout=3000,
+                )
+                assert page.locator('#wire-edges .wire-group[data-edge-id="e1"]').count() == 0
+                assert delete_btn.evaluate("el => el.classList.contains('hidden')")
+                assert not page.locator('.mf-node[data-node-id="n2"] .mf-port-row.in[data-port-name="input_a"]').evaluate(
+                    "el => el.classList.contains('wired')"
+                )
+
+                # 4. Locked canvas disables the round delete icon; unlocking enables it and deletes e2
+                page.locator("#btn-lock").click()
+                p_e2 = _wire_screen_point("e2", 0.55)
+                page.mouse.click(p_e2["x"], p_e2["y"], button="right")
+                delete_btn.wait_for(state="visible", timeout=3000)
+                assert delete_btn.is_disabled()
+                assert page.locator('#wire-edges .wire-group[data-edge-id="e2"]').count() == 1
+
+                page.locator("#btn-lock").click()
+                # Re-open after unlocking (clicking #btn-lock closed the floating button as an outside click)
+                page.mouse.click(p_e2["x"], p_e2["y"], button="right")
+                delete_btn.wait_for(state="visible", timeout=3000)
+                assert not delete_btn.is_disabled()
+
+                # Light theme also renders 50% translucent red background (--err-half)
+                page.locator("#btn-settings").click()
+                page.locator('[data-theme-choice="light"]').click()
+                page.locator("#settings-dialog button.pill-btn.primary").click()
+                page.mouse.click(p_e2["x"], p_e2["y"], button="right")
+                delete_btn.wait_for(state="visible", timeout=3000)
+                assert delete_btn.evaluate("el => getComputedStyle(el).backgroundColor") == "rgba(225, 57, 84, 0.5)"
+
+                delete_btn.click()
+                assert page.locator("#wire-edges .wire-group").count() == 0
+
+                browser.close()
+                assert errors == []
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
+
+    def test_saved_workflows_left_pane_ctrl_s_scroll_rename_and_two_step_delete(
+        self, tmp_path: Path
+    ) -> None:
+        playwright = pytest.importorskip("playwright.sync_api")
+        class NoDocNode(BaseModel):
+            input_x: int = 1
+            output_y: int
+
+            def execute(self) -> None:
+                self.output_y = self.input_x
+
+        wf_dir = tmp_path / "saved_workflows"
+        app = App(title="Saved Workflows E2E", workflows_dir=wf_dir).register(
+            SourceNode, TransformNode, NoDocNode
+        )
+        static_dir = Path(__file__).resolve().parent.parent / "microoflow" / "static"
+        server = MicrooflowHTTPServer(
+            ("127.0.0.1", 0),
+            title=app.title,
+            registry=app.registry,
+            runner=app.runner,
+            bus=app.bus,
+            static_dir=static_dir,
+            workflow_store=app.workflow_store,
+        )
+        host, port = server.server_address
+        base_url = f"http://{host}:{port}"
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
+        thread.start()
+
+        try:
+            with playwright.sync_playwright() as p:
+                try:
+                    browser = p.chromium.launch(channel="chrome", headless=True)
+                except Exception as exc:
+                    pytest.skip(f"Chrome browser unavailable for E2E test: {exc}")
+
+                page = browser.new_page(viewport={"width": 1280, "height": 800})
+                errors: list[str] = []
+                page.on("pageerror", lambda err: errors.append(f"pageerror: {err}"))
+                page.on(
+                    "console",
+                    lambda msg: errors.append(f"console.error: {msg.text}")
+                    if msg.type == "error"
+                    else None,
+                )
+                page.goto(base_url, wait_until="networkidle")
+
+                # Folder is not created prematurely on boot
+                assert not wf_dir.exists()
+                assert page.locator("#saved-workflows-count").text_content() == "0"
+
+                # Undocumented Python node hides palette & settings description instead of showing BaseModel docs
+                no_doc_desc = page.locator(".palette-item", has_text="NoDocNode").locator(".palette-item-desc")
+                assert no_doc_desc.evaluate("el => el.classList.contains('hidden')")
+                assert (no_doc_desc.text_content() or "") == ""
+
+                # Top-right Save icon sits between dividers right beside Run button
+                top_right_order = page.evaluate(
+                    """() => Array.from(document.querySelector('.floating-pill.top-right').children)
+                    .map(el => el.id || el.className)"""
+                )
+                save_idx = top_right_order.index("btn-save-project")
+                assert top_right_order[save_idx - 1] == "pill-divider"
+                assert top_right_order[save_idx + 1] == "pill-divider"
+                assert top_right_order.index("btn-run") < save_idx < top_right_order.index("btn-load")
+
+                # Add a node, edit its value, and save via Ctrl+S
+                page.locator(".palette-item", has_text="SourceNode").dblclick()
+                page.locator('.mf-node[data-node-id="n1"] .mf-port-row[data-port-name="input_msg"] input').fill("saved_v1")
+                page.keyboard.press("Control+s")
+                page.locator("#workflow-name-dialog").wait_for(state="visible", timeout=3000)
+                page.locator("#wf-name-input").fill("alpha")
+                page.locator("#btn-wf-name-submit").click()
+                page.wait_for_function(
+                    "() => document.querySelectorAll('.saved-workflow-item').length === 1",
+                    timeout=3000,
+                )
+                assert (wf_dir / "alpha.flow.json").is_file()
+
+                # Update node value and press Ctrl+S again -> overwrites immediately without modal
+                page.locator('.mf-node[data-node-id="n1"] .mf-port-row[data-port-name="input_msg"] input').fill("saved_v2")
+                page.keyboard.press("Control+s")
+                page.wait_for_function(
+                    "() => (document.getElementById('toast').textContent || '').includes('alpha.flow.json')",
+                    timeout=3000,
+                )
+                assert page.locator("#workflow-name-dialog").evaluate("el => !el.open")
+                saved_alpha = json.loads((wf_dir / "alpha.flow.json").read_text(encoding="utf-8"))
+                assert saved_alpha["nodes"][0]["values"]["input_msg"] == "saved_v2"
+
+                # Save 3 more workflows via API/UI so 4 items exist -> list caps at 3 visible & scrolls
+                for extra_name, msg_val in [("beta", "from_beta"), ("gamma", "from_gamma"), ("delta", "from_delta")]:
+                    app.workflow_store.save_workflow(
+                        extra_name,
+                        {
+                            "version": 1,
+                            "nodes": [
+                                {"id": "n1", "type": "SourceNode", "x": 100, "y": 100, "values": {"input_msg": msg_val}},
+                            ],
+                            "edges": [],
+                        },
+                    )
+                page.reload(wait_until="networkidle")
+                page.wait_for_function(
+                    "() => document.querySelectorAll('.saved-workflow-item').length === 4",
+                    timeout=5000,
+                )
+                scroll_metrics = page.evaluate(
+                    """() => {
+                      const el = document.getElementById('saved-workflows-list');
+                      return { clientH: el.clientHeight, scrollH: el.scrollHeight };
+                    }"""
+                )
+                assert scroll_metrics["clientH"] <= 106
+                assert scroll_metrics["scrollH"] > scroll_metrics["clientH"]
+
+                # Click "beta" to load it immediately onto canvas
+                page.locator('.saved-workflow-item[data-workflow-name="beta"]').click()
+                page.wait_for_function(
+                    "() => document.querySelectorAll('.mf-node').length === 1",
+                    timeout=3000,
+                )
+                assert (
+                    page.locator('.mf-node[data-node-id="n1"] .mf-port-row[data-port-name="input_msg"] input').input_value()
+                    == "from_beta"
+                )
+                assert page.locator('.saved-workflow-item[data-workflow-name="beta"]').evaluate(
+                    "el => el.classList.contains('active')"
+                )
+
+                # UX layout check: rename & delete icon buttons sit comfortably inside workflow item without touching borders
+                beta_item = page.locator('.saved-workflow-item[data-workflow-name="beta"]')
+                beta_rename = beta_item.locator(".saved-wf-btn.rename")
+                beta_delete = beta_item.locator(".saved-wf-btn.delete")
+                beta_rename.hover()
+                item_box = beta_item.bounding_box()
+                ren_box = beta_rename.bounding_box()
+                del_box = beta_delete.bounding_box()
+                assert item_box is not None and ren_box is not None and del_box is not None
+                assert ren_box["width"] <= 21 and ren_box["height"] <= 21
+                assert del_box["width"] <= 21 and del_box["height"] <= 21
+                assert ren_box["y"] >= item_box["y"] + 4
+                assert ren_box["y"] + ren_box["height"] <= item_box["y"] + item_box["height"] - 4
+                assert del_box["y"] >= item_box["y"] + 4
+                assert del_box["y"] + del_box["height"] <= item_box["y"] + item_box["height"] - 4
+                assert del_box["x"] + del_box["width"] <= item_box["x"] + item_box["width"] - 5
+                assert ren_box["x"] + ren_box["width"] <= del_box["x"] - 2
+
+                # Rename "delta" -> "zeta" via pencil icon
+                page.locator('.saved-workflow-item[data-workflow-name="delta"] .saved-wf-btn.rename').click()
+                page.locator("#workflow-name-dialog").wait_for(state="visible", timeout=3000)
+                page.locator("#wf-name-input").fill("zeta")
+                page.locator("#btn-wf-name-submit").click()
+                page.wait_for_function(
+                    "() => Boolean(document.querySelector('.saved-workflow-item[data-workflow-name=\"zeta\"]'))",
+                    timeout=3000,
+                )
+                assert not (wf_dir / "delta.flow.json").exists()
+                assert (wf_dir / "zeta.flow.json").is_file()
+
+                # Delete "zeta" -> requires 2 confirmation dialogs
+                page.locator('.saved-workflow-item[data-workflow-name="zeta"] .saved-wf-btn.delete').click()
+                del_dialog = page.locator("#workflow-delete-dialog")
+                del_dialog.wait_for(state="visible", timeout=3000)
+                assert page.locator("#wf-delete-step-badge").text_content() == "Step 1 of 2"
+                page.locator("#btn-wf-delete-confirm").click()
+                assert page.locator("#wf-delete-step-badge").text_content() == "Step 2 of 2"
+                assert (wf_dir / "zeta.flow.json").is_file()
+                page.locator("#btn-wf-delete-confirm").click()
+                page.wait_for_function(
+                    "() => !document.querySelector('.saved-workflow-item[data-workflow-name=\"zeta\"]')",
+                    timeout=3000,
+                )
+                assert not (wf_dir / "zeta.flow.json").exists()
+                assert page.locator("#saved-workflows-count").text_content() == "3"
+
+                # Undocumented node hides #node-settings-desc cleanly in Node Settings dialog
+                page.locator(".palette-item", has_text="NoDocNode").dblclick()
+                page.locator('.mf-node[data-node-id="n2"] .mf-node-header').dblclick()
+                page.locator("#node-settings-dialog").wait_for(state="visible", timeout=3000)
+                assert page.locator("#node-settings-desc").evaluate("el => el.classList.contains('hidden')")
+                page.locator("#btn-ns-close").click()
+
+                # Lock canvas: blocks loading a different saved workflow from left pane, but Save button still works
+                page.locator("#btn-lock").click()
+                page.locator('.saved-workflow-item[data-workflow-name="alpha"]').click()
+                assert page.locator("#toast").text_content() and "unlock" in page.locator("#toast").text_content().lower()
+                assert page.locator('.saved-workflow-item[data-workflow-name="beta"]').evaluate(
+                    "el => el.classList.contains('active')"
+                )
+
+                # UX layout check: rename & delete icon buttons sit comfortably inside workflow item without touching borders
+                beta_item = page.locator('.saved-workflow-item[data-workflow-name="beta"]')
+                beta_rename = beta_item.locator(".saved-wf-btn.rename")
+                beta_delete = beta_item.locator(".saved-wf-btn.delete")
+                beta_rename.hover()
+                item_box = beta_item.bounding_box()
+                ren_box = beta_rename.bounding_box()
+                del_box = beta_delete.bounding_box()
+                assert item_box is not None and ren_box is not None and del_box is not None
+                assert ren_box["width"] <= 21 and ren_box["height"] <= 21
+                assert del_box["width"] <= 21 and del_box["height"] <= 21
+                assert ren_box["y"] >= item_box["y"] + 4
+                assert ren_box["y"] + ren_box["height"] <= item_box["y"] + item_box["height"] - 4
+                assert del_box["y"] >= item_box["y"] + 4
+                assert del_box["y"] + del_box["height"] <= item_box["y"] + item_box["height"] - 4
+                assert del_box["x"] + del_box["width"] <= item_box["x"] + item_box["width"] - 5
+                assert ren_box["x"] + ren_box["width"] <= del_box["x"] - 2
+                page.locator("#btn-save-project").click()
+                page.wait_for_function(
+                    "() => (document.getElementById('toast').textContent || '').includes('beta.flow.json')",
+                    timeout=3000,
+                )
+                saved_beta = json.loads((wf_dir / "beta.flow.json").read_text(encoding="utf-8"))
+                assert len(saved_beta["nodes"]) == 2
+
+                # Unlock, clear all nodes from active "beta", rebuild, and verify Save Choice dialog ("Save as New" vs "Save to Current")
+                page.locator("#btn-lock").click()
+                for nid in ["n1", "n2"]:
+                    page.locator(f'.mf-node[data-node-id="{nid}"] .mf-node-header').click()
+                    page.keyboard.press("Delete")
+                assert page.locator(".mf-node").count() == 0
+
+                page.locator(".palette-item", has_text="TransformNode").dblclick()
+                page.locator('.mf-node .mf-port-row[data-port-name="input_a"] input').fill("rebuilt_val")
+                page.keyboard.press("Control+s")
+                choice_dialog = page.locator("#workflow-save-choice-dialog")
+                choice_dialog.wait_for(state="visible", timeout=3000)
+
+                # Save as New creates a new workflow while keeping original "beta" intact
+                page.locator("#btn-wf-choice-new").click()
+                page.locator("#workflow-name-dialog").wait_for(state="visible", timeout=3000)
+                assert page.locator("#wf-name-input").input_value() == ""
+                page.locator("#wf-name-input").fill("beta_new")
+                page.locator("#btn-wf-name-submit").click()
+                page.wait_for_function(
+                    "() => Boolean(document.querySelector('.saved-workflow-item[data-workflow-name=\"beta_new\"]'))",
+                    timeout=3000,
+                )
+                assert len(json.loads((wf_dir / "beta.flow.json").read_text(encoding="utf-8"))["nodes"]) == 2
+                beta_new_json = json.loads((wf_dir / "beta_new.flow.json").read_text(encoding="utf-8"))
+                assert beta_new_json["nodes"][0]["type"] == "TransformNode"
+                assert beta_new_json["nodes"][0]["values"]["input_a"] == "rebuilt_val"
+
+                # Clear "beta_new" again, add SourceNode, and choose "Save to Current"
+                page.locator(".mf-node .mf-node-header").click()
+                page.keyboard.press("Delete")
+                page.locator(".palette-item", has_text="SourceNode").dblclick()
+                page.locator("#btn-save-project").click()
+                choice_dialog.wait_for(state="visible", timeout=3000)
+                with page.expect_response(
+                    lambda r: r.url.endswith("/api/workflows/save") and r.status == 200,
+                    timeout=5000,
+                ):
+                    page.locator("#btn-wf-choice-overwrite").click()
+                page.wait_for_function(
+                    "() => !document.getElementById('workflow-save-choice-dialog').open",
+                    timeout=3000,
+                )
+                overwritten_json = json.loads((wf_dir / "beta_new.flow.json").read_text(encoding="utf-8"))
+                assert overwritten_json["nodes"][0]["type"] == "SourceNode"
+
+                browser.close()
+                assert errors == []
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)

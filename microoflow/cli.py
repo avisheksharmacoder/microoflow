@@ -10,6 +10,7 @@ from pathlib import Path
 from . import __version__
 from .app import App
 from .reloader import ProcessReloader, collect_python_watch_targets
+from .workflows import resolve_project_root
 
 
 def _validate_target(target: str) -> tuple[str, str]:
@@ -55,6 +56,11 @@ def _load_app(target: str) -> App:
     obj = getattr(module, attr_name, None)
     if not isinstance(obj, App):
         raise SystemExit(f"'{target}' is not a microoflow.App instance.")
+    module_file_raw = getattr(module, "__file__", None)
+    module_file = Path(module_file_raw) if isinstance(module_file_raw, str) else None
+    obj.set_project_root(
+        resolve_project_root(module_file=module_file, module_name=module_name)
+    )
     return obj
 
 

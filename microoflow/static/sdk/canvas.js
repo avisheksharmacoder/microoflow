@@ -4,6 +4,7 @@ import { getRenderer } from "./renderers/index.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const SNAP_RADIUS_PX = 22;
+const WIRE_DELETE_BTN_SIZE = 30;
 
 /**
  * Lightweight Microoflow Canvas SDK:
@@ -44,6 +45,9 @@ export class CanvasSDK {
     this._edgeFlushRaf = null;
     this._pendingEdgeNodes = new Set();
     this._inBatch = false;
+    this._wireDeleteState = null; // { edgeId, worldX, worldY }
+    this._wireDeleteBtn = this._createWireDeleteButton();
+    this.stageEl.appendChild(this._wireDeleteBtn);
 
     this._bindStore();
     this._bindStageEvents();
@@ -155,10 +159,21 @@ export class CanvasSDK {
     });
 
     this.store.on("edge:remove", (edge) => {
+      if (this._wireDeleteState?.edgeId === edge.id) {
+        this._closeWireDeleteButton();
+      }
       this._unmountEdge(edge.id);
       this._setPortWiredState(edge.target, edge.target_port, false);
       if (!this._inBatch) {
         this._scheduleEdgeRefresh(edge.target);
+      }
+    });
+
+    this.store.on("node:move", (node) => {
+      if (!this._wireDeleteState) return;
+      const activeEdge = this.store.edges.get(this._wireDeleteState.edgeId);
+      if (!activeEdge || activeEdge.source === node.id || activeEdge.target === node.id) {
+        this._closeWireDeleteButton();
       }
     });
 
@@ -176,12 +191,26 @@ export class CanvasSDK {
       this._batchUpdateAllEdges();
     });
 
-    this.store.on("selection:change", (sel) => this._syncSelection(sel));
+    this.store.on("selection:change", (sel) => {
+      this._syncSelection(sel);
+      if (
+        this._wireDeleteState &&
+        (!sel || sel.kind !== "edge" || sel.id !== this._wireDeleteState.edgeId)
+      ) {
+        this._closeWireDeleteButton();
+      }
+    });
     this.store.on("lock:change", (locked) => {
       this.stageEl.classList.toggle("locked", locked);
+      if (this._wireDeleteState) {
+        this._syncWireDeleteButtonState();
+      }
     });
+    this.store.on("node:contextmenu", () => this._closeWireDeleteButton());
+    this.store.on("node:settings:open", () => this._closeWireDeleteButton());
 
     this.store.on("graph:reset", () => {
+      this._closeWireDeleteButton();
       this._dragNode = null;
       this._wireDrag = null;
       this._wireTargetCache = null;
@@ -198,6 +227,7 @@ export class CanvasSDK {
   }
 
   _syncGraphDOM() {
+    this._closeWireDeleteButton();
     this._dragNode = null;
     if (this._wireDrag) {
       this._wireDrag = null;
@@ -242,8 +272,31 @@ export class CanvasSDK {
       if (this._wireDrag) this._onWireDragEnd(e);
     });
 
-    // Delete selected node or wire via Delete / Backspace
+    window.addEventListener("pointerdown", (e) => {
+      if (this._wireDeleteState && !this._wireDeleteBtn.contains(e.target)) {
+        this._closeWireDeleteButton();
+      }
+    });
+
+    this.viewport.onChange(() => {
+      if (this._wireDeleteState) {
+        this._repositionWireDeleteButton();
+      }
+    });
+
+    window.addEventListener("resize", () => {
+      if (this._wireDeleteState) {
+        this.viewport.invalidateStageRect();
+        this._repositionWireDeleteButton();
+      }
+    });
+
+    // Delete selected node or wire via Delete / Backspace, or dismiss wire delete button on Escape
     window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && this._wireDeleteState) {
+        this._closeWireDeleteButton();
+        return;
+      }
       if (this.store.locked) return;
       if (e.key !== "Delete" && e.key !== "Backspace") return;
       const tag = document.activeElement?.tagName;
@@ -393,7 +446,10 @@ export class CanvasSDK {
       </div>
       <div class="mf-node-output-scroll"></div>
     `;
-    outputPanel.addEventListener("pointerdown", (e) => e.stopPropagation());
+    outputPanel.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      this._closeWireDeleteButton();
+    });
     outputPanel.addEventListener("contextmenu", (e) => e.stopPropagation());
     outputPanel.querySelector(".mf-view-btn.toggle-raw").addEventListener("click", (e) => {
       e.stopPropagation();
@@ -447,6 +503,7 @@ export class CanvasSDK {
     socket.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       e.stopPropagation();
+      this._closeWireDeleteButton();
       if (this.store.locked) return;
       const incoming = this.store.getIncomingEdge(node.id, port.name);
       if (!incoming) return;
@@ -491,7 +548,10 @@ export class CanvasSDK {
       cb.checked = typeof val === "string"
         ? ["true", "1", "yes"].includes(val.trim().toLowerCase())
         : Boolean(val);
-      cb.addEventListener("pointerdown", (e) => e.stopPropagation());
+      cb.addEventListener("pointerdown", (e) => {
+        e.stopPropagation();
+        this._closeWireDeleteButton();
+      });
       cb.addEventListener("change", () => this.store.setNodeValue(node.id, port.name, cb.checked));
       return cb;
     }
@@ -509,7 +569,10 @@ export class CanvasSDK {
           ? "required"
           : String(port.default ?? "");
 
-    input.addEventListener("pointerdown", (e) => e.stopPropagation());
+    input.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      this._closeWireDeleteButton();
+    });
     input.addEventListener("input", () => {
       this.store.setNodeValue(node.id, port.name, input.value);
     });
@@ -548,6 +611,7 @@ export class CanvasSDK {
     socket.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       e.stopPropagation();
+      this._closeWireDeleteButton();
       if (this.store.locked) return;
       this._beginWireDrag(node.id, port.name, e.clientX, e.clientY);
     });
@@ -745,8 +809,24 @@ export class CanvasSDK {
     visible.style.stroke = `var(--type-${edge.type_kind}, var(--type-any))`;
 
     hit.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.button !== 2) return;
+      e.stopPropagation();
+      if (e.button === 0 || (this._wireDeleteState && this._wireDeleteState.edgeId !== edge.id)) {
+        this._closeWireDeleteButton();
+      }
+      this.store.select({ kind: "edge", id: edge.id });
+    });
+
+    hit.addEventListener("click", (e) => {
       e.stopPropagation();
       this.store.select({ kind: "edge", id: edge.id });
+    });
+
+    group.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.store.select({ kind: "edge", id: edge.id });
+      this._openWireDeleteButton(edge.id, e.clientX, e.clientY);
     });
 
     group.append(hit, visible);
@@ -852,6 +932,7 @@ export class CanvasSDK {
   }
 
   _beginWireDrag(sourceId, sourcePort, clientX, clientY) {
+    this._closeWireDeleteButton();
     this.viewport.invalidateStageRect();
     const srcSock = this._findSocket(sourceId, sourcePort, "output");
     const startWorld = this._getPortWorldPoint(sourceId, sourcePort, "output");
@@ -985,6 +1066,94 @@ export class CanvasSDK {
       }
     }
     return best;
+  }
+
+  _createWireDeleteButton() {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "mf-wire-delete-btn hidden";
+    btn.title = "Delete Connection";
+    btn.setAttribute("aria-label", "Delete Connection");
+    btn.innerHTML = `
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="3 6 5 6 21 6"></polyline>
+        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+        <path d="M10 11v6"></path>
+        <path d="M14 11v6"></path>
+        <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+      </svg>
+    `;
+    btn.addEventListener("pointerdown", (e) => e.stopPropagation());
+    btn.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const edgeId = this._wireDeleteState?.edgeId;
+      if (!edgeId) return;
+      if (this.store.locked) {
+        this.onNotify("Unlock canvas to delete connections.", "error");
+        return;
+      }
+      this._closeWireDeleteButton();
+      this.store.removeEdge(edgeId);
+    });
+    return btn;
+  }
+
+  _openWireDeleteButton(edgeId, clientX, clientY) {
+    if (!this.store.edges.has(edgeId)) {
+      this._closeWireDeleteButton();
+      return;
+    }
+    this.viewport.invalidateStageRect();
+    const worldPt = this.viewport.clientToWorld(clientX, clientY);
+    this._wireDeleteState = { edgeId, worldX: worldPt.x, worldY: worldPt.y };
+    this._syncWireDeleteButtonState();
+    this._wireDeleteBtn.classList.remove("hidden");
+    this._repositionWireDeleteButton();
+  }
+
+  _closeWireDeleteButton() {
+    if (!this._wireDeleteState && this._wireDeleteBtn.classList.contains("hidden")) {
+      return;
+    }
+    this._wireDeleteState = null;
+    this._wireDeleteBtn.classList.add("hidden");
+    this._wireDeleteBtn.style.visibility = "";
+  }
+
+  _syncWireDeleteButtonState() {
+    const locked = this.store.locked;
+    this._wireDeleteBtn.disabled = locked;
+    this._wireDeleteBtn.title = locked
+      ? "Unlock canvas to delete connection"
+      : "Delete Connection";
+  }
+
+  _repositionWireDeleteButton() {
+    const state = this._wireDeleteState;
+    if (!state) return;
+
+    const stageRect = this.viewport.getStageRect();
+    const stageW = stageRect.width;
+    const stageH = stageRect.height;
+    const sx = state.worldX * this.viewport.scale + this.viewport.x;
+    const sy = state.worldY * this.viewport.scale + this.viewport.y;
+    const size = WIRE_DELETE_BTN_SIZE;
+    const half = size / 2;
+
+    if (sx < -half || sx > stageW + half || sy < -half || sy > stageH + half) {
+      this._wireDeleteBtn.style.visibility = "hidden";
+      return;
+    }
+    this._wireDeleteBtn.style.visibility = "visible";
+
+    const pad = 4;
+    const left = Math.max(pad, Math.min(stageW - size - pad, sx - half));
+    const top = Math.max(pad, Math.min(stageH - size - pad, sy - half));
+    this._wireDeleteBtn.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
   }
 }
 
