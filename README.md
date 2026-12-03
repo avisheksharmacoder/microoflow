@@ -115,8 +115,8 @@ python -m microoflow --version
 
 - **Pydantic Node Contract**: Every `input*` field becomes a left-side input port and every `output*` field becomes a right-side output port (up to 5 per side), supporting `int`, `float`, `str`, `bool`, `list`, `dict`, `Any`, `Optional[T]`, `Annotated[T, ...]`, `Field(default_factory=...)`, and both sync and `async def execute(self)`.
 - **Compile-Time & Runtime Type Safety**: Blocks cycles, self-loops, and incompatible wires (`int -> float` widening allowed; `bool -> int` and mismatched types blocked) before execution, and enforces strict `TypeAdapter` validation across connections.
-- **Zero-Bundler Visual Studio**: Searchable node palette (drag or double-click to spawn), smooth pan/zoom canvas, magnetic Bezier wiring, mini-map, canvas edit lock, and Dark/Light themes with Sans/Mono/Rounded font presets.
-- **Node Menu & Settings Modal**: Right-click any node to run its subgraph (`target_node_id`), open per-instance **Node Settings** (also accessible via double-click on a node card), or delete it.
+- **Zero-Bundler Visual Studio**: Searchable node palette (drag or double-click to spawn), smooth pan/zoom canvas with **Fit-to-View** framing, magnetic Bezier wiring (with right-click quick disconnect), mini-map, canvas edit lock, debounced `localStorage` draft auto-save across browser refreshes, and Dark/Light themes with Sans/Mono/Rounded font presets.
+- **Node Menu & Settings Modal**: Right-click any node — or click its header `⋯` button on trackpad/touch devices — to run its subgraph (`target_node_id`), open per-instance **Node Settings** (also accessible via double-click on a node card), or delete it.
 - **Native Output View Mixins (`*View`)**: Inherit alongside `pydantic.BaseModel` in either base-class order for rich inline cards and expandable modal viewers with pure-JS syntax highlighting:
   - `MarkdownView` (`str`, `any`) — GFM Markdown renderer + highlighted source toggle
   - `HTMLView` (`str`, `any`) — Sanitized `<iframe sandbox="">` preview + highlighted HTML/CSS/JS source toggle
@@ -126,7 +126,7 @@ python -m microoflow --version
   - `ListView` (`list`, `any`) — Indexed sequence view + raw JSON toggle
   - `TableView` (`str`, `list`, `dict`, `any`) — Sticky-header table with modal search/sort and CSV/JSON raw toggle
   - `DataView` (`str`, `int`, `float`, `bool`, `any`) — Native display for scalars, `None`, `tuple`, and arbitrary Python objects
-- **DAG Runtime & Live SSE Telemetry**: Executes topologically with mutable input isolation across wires, downstream error skipping, cooperative cancellation (`POST /api/stop` / `runner.stop()`), per-node `stdout`/`stderr` capture, and `/api/inspect/{run_id}/{node_id}`.
+- **DAG Runtime, Execution Logs & Live SSE Telemetry**: Executes topologically with mutable input isolation across wires, downstream error skipping, cooperative cancellation (`POST /api/stop` / `runner.stop()`), per-node `stdout`/`stderr` capture, and `/api/inspect/{run_id}/{node_id}`. The Studio **Execution Logs** drawer adds an 80% full-screen maximize view, status filters (`All`/`Errors`/`Done`/`Skipped`), timestamps, click-to-**Locate** node centering, selectable/copyable entries, and an **Inspect** modal for viewing full non-`*View` outputs and streams.
 - **Headless Execution**: Run saved `.flow.json` graphs from Python via `app.run_file("workflow.flow.json")` or `app.runner.run_sync(payload)`.
 
 ## License

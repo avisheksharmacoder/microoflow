@@ -1,4 +1,6 @@
 import { CanvasSDK } from "../sdk/canvas.js";
+import { applySavedState, DraftPersistence, sanitizeSavedState } from "../sdk/draft_store.js";
+import { LogsPanel } from "../sdk/logs_panel.js";
 import { MiniMap } from "../sdk/minimap.js";
 import { NodeMenu, NodeSettingsDialog } from "../sdk/node_menu.js";
 import { OutputViewerDialog } from "../sdk/output_viewer.js";
@@ -41,6 +43,7 @@ const el = {
   btnZoomIn: document.getElementById("btn-zoom-in"),
   btnZoomOut: document.getElementById("btn-zoom-out"),
   btnZoomReset: document.getElementById("btn-zoom-reset"),
+  btnZoomFit: document.getElementById("btn-zoom-fit"),
   btnLock: document.getElementById("btn-lock"),
   iconLocked: document.getElementById("icon-locked"),
   iconUnlocked: document.getElementById("icon-unlocked"),
@@ -48,15 +51,20 @@ const el = {
   btnLogs: document.getElementById("btn-logs"),
   statPassed: document.getElementById("stat-passed"),
   statFailed: document.getElementById("stat-failed"),
+  logDrawerBackdrop: document.getElementById("log-drawer-backdrop"),
   logDrawer: document.getElementById("log-drawer"),
   logRunMeta: document.getElementById("log-run-meta"),
+  logFilterBar: document.getElementById("log-filter-bar"),
+  logEmpty: document.getElementById("log-empty"),
   logEntries: document.getElementById("log-entries"),
   btnLogsClear: document.getElementById("btn-logs-clear"),
+  btnLogsMaximize: document.getElementById("btn-logs-maximize"),
   btnLogsClose: document.getElementById("btn-logs-close"),
 
   settingsDialog: document.getElementById("settings-dialog"),
   nodeSettingsDialog: document.getElementById("node-settings-dialog"),
   outputViewerDialog: document.getElementById("output-viewer-dialog"),
+  logInspectDialog: document.getElementById("log-inspect-dialog"),
   workflowNameDialog: document.getElementById("workflow-name-dialog"),
   workflowDeleteDialog: document.getElementById("workflow-delete-dialog"),
   workflowSaveChoiceDialog: document.getElementById("workflow-save-choice-dialog"),
@@ -122,6 +130,24 @@ const nodeMenu = new NodeMenu({
   onNotify: showToast,
 });
 
+const logsPanel = new LogsPanel({
+  drawerEl: el.logDrawer,
+  backdropEl: el.logDrawerBackdrop,
+  btnToggleEl: el.btnLogs,
+  runMetaEl: el.logRunMeta,
+  entriesEl: el.logEntries,
+  filterBarEl: el.logFilterBar,
+  emptyEl: el.logEmpty,
+  btnClearEl: el.btnLogsClear,
+  btnMaximizeEl: el.btnLogsMaximize,
+  btnCloseEl: el.btnLogsClose,
+  inspectDialogEl: el.logInspectDialog,
+  store,
+  viewport,
+  canvasSDK,
+  onNotify: showToast,
+});
+
 function loadGraphAndRefresh(payload) {
   store.loadJSON(payload);
   requestAnimationFrame(() => {
@@ -139,6 +165,12 @@ const workflowsPanel = new WorkflowsPanel({
   store,
   onLoadWorkflowData: loadGraphAndRefresh,
   onNotify: showToast,
+});
+
+const draftPersistence = new DraftPersistence({
+  store,
+  viewport,
+  workflowsPanel,
 });
 
 /* ---------------- Settings (Theme & Font) ---------------- */
@@ -312,9 +344,19 @@ viewport.onChange((vp) => {
   el.btnZoomReset.textContent = `${Math.round(vp.scale * 100)}%`;
 });
 
+function fitToContent() {
+  const bounds = [];
+  for (const id of store.nodes.keys()) {
+    const b = canvasSDK.getNodeBounds(id);
+    if (b) bounds.push(b);
+  }
+  viewport.fitBounds(bounds, { padding: 56 });
+}
+
 el.btnZoomIn.addEventListener("click", () => viewport.zoomByStep(1));
 el.btnZoomOut.addEventListener("click", () => viewport.zoomByStep(-1));
 el.btnZoomReset.addEventListener("click", () => viewport.reset());
+el.btnZoomFit.addEventListener("click", fitToContent);
 
 el.btnLock.addEventListener("click", () => {
   store.setLocked(!store.locked);
@@ -333,44 +375,6 @@ store.on("stats:change", ({ passed, failed }) => {
   el.statFailed.textContent = String(failed);
 });
 
-function toggleLogs(forceOpen = null) {
-  const isOpen = forceOpen !== null ? forceOpen : el.logDrawer.classList.contains("hidden");
-  el.logDrawer.classList.toggle("hidden", !isOpen);
-  el.btnLogs.classList.toggle("active", isOpen);
-  el.btnLogs.setAttribute("aria-expanded", String(isOpen));
-}
-
-el.btnLogs.addEventListener("click", () => toggleLogs());
-el.btnLogsClose.addEventListener("click", () => toggleLogs(false));
-el.btnLogsClear.addEventListener("click", () => {
-  el.logEntries.innerHTML = "";
-  el.logRunMeta.textContent = "Cleared";
-});
-
-function appendLogEntry({ status, title, meta, detail }) {
-  const row = document.createElement("div");
-  row.className = `log-row ${status}`;
-
-  const head = document.createElement("div");
-  head.className = "log-row-head";
-  const left = document.createElement("span");
-  left.textContent = title;
-  const right = document.createElement("span");
-  right.textContent = meta;
-  head.append(left, right);
-  row.appendChild(head);
-
-  if (detail) {
-    const body = document.createElement("div");
-    body.className = "log-row-detail";
-    body.textContent = detail;
-    row.appendChild(body);
-  }
-
-  el.logEntries.appendChild(row);
-  el.logEntries.scrollTop = el.logEntries.scrollHeight;
-}
-
 /* ---------------- Save / Load Workflow JSON ---------------- */
 
 el.btnSaveProject.addEventListener("click", () => workflowsPanel.triggerSave());
@@ -382,6 +386,7 @@ window.addEventListener("keydown", (e) => {
       el.settingsDialog.open ||
       el.nodeSettingsDialog.open ||
       el.outputViewerDialog.open ||
+      el.logInspectDialog.open ||
       el.workflowNameDialog.open ||
       el.workflowDeleteDialog.open ||
       el.workflowSaveChoiceDialog.open;
@@ -444,8 +449,9 @@ async function runWorkflow(targetNodeId = null) {
 
   store.resetRunStatuses();
   nodeMenu.close();
-  el.logEntries.innerHTML = "";
-  el.logRunMeta.textContent = targetNodeId ? `Starting ${targetNodeId}...` : "Starting...";
+  logsPanel.clear({
+    metaText: targetNodeId ? `Starting ${targetNodeId}...` : "Starting...",
+  });
   setRunningUI(true);
 
   const payload = store.toJSON();
@@ -504,28 +510,13 @@ function restoreHotState() {
     if (!raw) return false;
     sessionStorage.removeItem(HOT_STATE_KEY);
     const saved = JSON.parse(raw);
-    if (saved?.graph && Array.isArray(saved.graph.nodes)) {
-      const validNodes = saved.graph.nodes.filter((n) => store.schemas.has(n?.type));
-      const validIds = new Set(validNodes.map((n) => n.id));
-      const validEdges = (saved.graph.edges || []).filter(
-        (e) => validIds.has(e?.source) && validIds.has(e?.target)
-      );
-      store.loadJSON({ version: 1, nodes: validNodes, edges: validEdges });
-      if (saved.viewport) {
-        viewport.setTransform(
-          Number(saved.viewport.x) || 0,
-          Number(saved.viewport.y) || 0,
-          Number(saved.viewport.scale) || 1
-        );
-      }
-      if (saved.locked) {
-        store.setLocked(true);
-      }
-      if (saved.activeWorkflowName) {
-        workflowsPanel.setActiveName(saved.activeWorkflowName, {
-          needsSaveTargetChoice: Boolean(saved.needsSaveTargetChoice),
-        });
-      }
+    const availableNames = Array.isArray(workflowsPanel.workflows)
+      ? new Set(workflowsPanel.workflows.map((w) => w.name))
+      : null;
+    const sanitized = sanitizeSavedState(saved, store, availableNames);
+    if (sanitized) {
+      applySavedState(sanitized, { store, viewport, workflowsPanel });
+      draftPersistence.flush();
       requestAnimationFrame(() => {
         canvasSDK.refreshAllEdges();
         minimap.scheduleDraw();
@@ -572,7 +563,7 @@ async function handleBackendReload(newBootId) {
     const summary = store.syncSchemas(data.nodes || []);
     renderPalette(el.nodeSearch.value);
     await workflowsPanel.refresh();
-    el.logRunMeta.textContent = "Reloaded";
+    logsPanel.setRunMeta("Reloaded");
 
     const notes = [];
     if (summary.removedNodes > 0) notes.push(`removed ${summary.removedNodes} node(s)`);
@@ -606,7 +597,7 @@ function connectSSE() {
   sse.onerror = () => {
     if (!sseDisconnected) {
       sseDisconnected = true;
-      el.logRunMeta.textContent = "Reconnecting...";
+      logsPanel.setRunMeta("Reconnecting...");
     }
   };
 
@@ -628,7 +619,7 @@ function connectSSE() {
         } else {
           if (!currentBootId && msg.boot_id) currentBootId = msg.boot_id;
           if (el.logRunMeta.textContent === "Reconnecting...") {
-            el.logRunMeta.textContent = "Idle";
+            logsPanel.setRunMeta("Idle");
           }
         }
         break;
@@ -647,7 +638,7 @@ function connectSSE() {
         store.setActiveRunId(msg.run_id);
         setRunningUI(true);
         store.setStats(0, 0);
-        el.logRunMeta.textContent = `Run ${msg.run_id} · ${msg.total_nodes} nodes`;
+        logsPanel.setRunStarted(msg.run_id, msg.total_nodes);
         break;
 
       case "node_running":
@@ -663,20 +654,17 @@ function connectSSE() {
           fetchAndRenderNodeView(msg.run_id, msg.node_id);
         }
 
-        const parts = [];
-        if (msg.stdout?.trim()) parts.push(`stdout:\n${msg.stdout.trim()}`);
-        const outputEntries = Object.entries(msg.outputs || {});
-        for (const [port, info] of outputEntries) {
-          parts.push(`${port} (${info.type}): ${info.preview}`);
-        }
-        if (viewKind && outputEntries.length === 0) {
-          parts.push(`[rendered ${viewKind} view]`);
-        }
-        appendLogEntry({
+        logsPanel.appendEntry({
+          runId: msg.run_id,
+          nodeId: msg.node_id,
+          typeName: msg.type_name,
           status: "done",
-          title: `${msg.type_name} (${msg.node_id})`,
-          meta: `${msg.duration_ms}ms`,
-          detail: parts.join("\n"),
+          durationMs: msg.duration_ms,
+          ts: msg.ts,
+          stdout: msg.stdout || "",
+          stderr: msg.stderr || "",
+          outputs: msg.outputs || {},
+          viewKind,
         });
         break;
       }
@@ -687,29 +675,36 @@ function connectSSE() {
           error: msg.error,
         });
         store.setStats(msg.passed, msg.failed);
-        appendLogEntry({
+        logsPanel.appendEntry({
+          runId: msg.run_id,
+          nodeId: msg.node_id,
+          typeName: msg.type_name,
           status: "error",
-          title: `${msg.type_name} (${msg.node_id})`,
-          meta: `${msg.duration_ms}ms`,
-          detail: [msg.stdout?.trim(), msg.error].filter(Boolean).join("\n"),
+          durationMs: msg.duration_ms,
+          ts: msg.ts,
+          stdout: msg.stdout || "",
+          stderr: msg.stderr || "",
+          error: msg.error || "",
         });
         break;
 
       case "node_skipped":
         store.setNodeStatus(msg.node_id, "skipped", { error: msg.reason });
         store.setStats(msg.passed, msg.failed);
-        appendLogEntry({
+        logsPanel.appendEntry({
+          runId: msg.run_id,
+          nodeId: msg.node_id,
+          typeName: msg.type_name,
           status: "skipped",
-          title: `${msg.type_name} (${msg.node_id})`,
-          meta: "skipped",
-          detail: msg.reason,
+          ts: msg.ts,
+          reason: msg.reason || "",
         });
         break;
 
       case "run_finished":
         setRunningUI(false);
         store.setStats(msg.passed, msg.failed);
-        el.logRunMeta.textContent = `Run ${msg.run_id} · ${msg.status} (${msg.passed} ok, ${msg.failed} failed)`;
+        logsPanel.setRunFinished(msg);
         break;
     }
   };
@@ -732,6 +727,11 @@ async function boot() {
     await workflowsPanel.refresh();
     if (restoreHotState()) {
       showToast("UI reloaded");
+    } else if (draftPersistence.restore()) {
+      requestAnimationFrame(() => {
+        canvasSDK.refreshAllEdges();
+        minimap.scheduleDraw();
+      });
     }
     connectSSE();
     minimap.scheduleDraw();

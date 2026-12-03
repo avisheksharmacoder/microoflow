@@ -132,6 +132,15 @@
               <line x1="5" y1="12" x2="19" y2="12"></line>
             </svg>
           </button>
+          <button id="btn-zoom-fit" class="icon-btn" title="Fit Workflow to View" aria-label="Fit Workflow to View">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 9V5a1 1 0 0 1 1-1h4"></path>
+              <path d="M20 9V5a1 1 0 0 0-1-1h-4"></path>
+              <path d="M4 15v4a1 1 0 0 0 1 1h4"></path>
+              <path d="M20 15v4a1 1 0 0 1-1 1h-4"></path>
+              <circle cx="12" cy="12" r="2"></circle>
+            </svg>
+          </button>
           <span class="pill-divider"></span>
           <button id="btn-lock" class="icon-btn" title="Lock Canvas Editing" aria-label="Lock Canvas Editing" aria-pressed="false">
             <svg id="icon-unlocked" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
@@ -167,15 +176,36 @@
       </div>
 
       <!-- Collapsible Log Drawer -->
+      <div id="log-drawer-backdrop" class="log-drawer-backdrop hidden" aria-hidden="true"></div>
       <section id="log-drawer" class="log-drawer hidden" aria-label="Execution Logs">
         <header class="log-drawer-header">
           <div class="log-drawer-title">
             <span>Execution Logs</span>
             <span id="log-run-meta" class="log-run-meta">Idle</span>
           </div>
+          <div id="log-filter-bar" class="log-filter-bar" role="tablist" aria-label="Filter Execution Logs">
+            <button type="button" class="log-filter-btn active" data-log-filter="all">All <span class="log-filter-count" data-count-for="all">0</span></button>
+            <button type="button" class="log-filter-btn" data-log-filter="error">Errors <span class="log-filter-count" data-count-for="error">0</span></button>
+            <button type="button" class="log-filter-btn" data-log-filter="done">Done <span class="log-filter-count" data-count-for="done">0</span></button>
+            <button type="button" class="log-filter-btn" data-log-filter="skipped">Skipped <span class="log-filter-count" data-count-for="skipped">0</span></button>
+          </div>
           <div class="log-drawer-actions">
-            <button id="btn-logs-clear" class="text-btn">Clear</button>
-            <button id="btn-logs-close" class="icon-btn" title="Close Logs" aria-label="Close Logs">
+            <button id="btn-logs-clear" type="button" class="text-btn">Clear</button>
+            <button id="btn-logs-maximize" type="button" class="icon-btn" title="Maximize Logs (80% Screen)" aria-label="Maximize Logs (80% Screen)" aria-pressed="false">
+              <svg class="icon-log-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="15 3 21 3 21 9"></polyline>
+                <polyline points="9 21 3 21 3 15"></polyline>
+                <line x1="21" y1="3" x2="14" y2="10"></line>
+                <line x1="3" y1="21" x2="10" y2="14"></line>
+              </svg>
+              <svg class="icon-log-restore hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="4 14 10 14 10 20"></polyline>
+                <polyline points="20 10 14 10 14 4"></polyline>
+                <line x1="14" y1="10" x2="21" y2="3"></line>
+                <line x1="3" y1="21" x2="10" y2="14"></line>
+              </svg>
+            </button>
+            <button id="btn-logs-close" type="button" class="icon-btn" title="Close Logs" aria-label="Close Logs">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                 <line x1="18" y1="6" x2="6" y2="18"></line>
                 <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -183,6 +213,7 @@
             </button>
           </div>
         </header>
+        <div id="log-empty" class="log-empty">Run a workflow to see per-node logs, stdout/stderr, and output previews.</div>
         <div id="log-entries" class="log-entries"></div>
       </section>
 
@@ -365,6 +396,34 @@
           <button id="btn-wf-choice-new" type="button" class="pill-btn secondary">Save as New</button>
           <button id="btn-wf-choice-overwrite" type="button" class="pill-btn primary">Save to Current</button>
         </div>
+      </footer>
+    </div>
+  </dialog>
+
+  <!-- Full Node Execution Inspection Modal Dialog -->
+  <dialog id="log-inspect-dialog" class="settings-dialog">
+    <div class="settings-card log-inspect-card">
+      <header class="settings-header ov-header">
+        <div class="ov-header-left">
+          <h2 id="li-title">Node Inspection</h2>
+          <span id="li-status" class="log-status-pill">DONE</span>
+          <span id="li-meta" class="mf-view-summary"></span>
+        </div>
+        <div class="ov-header-actions">
+          <button id="li-btn-copy" type="button" class="text-btn" title="Copy Full Inspection">Copy All</button>
+          <button id="li-btn-close" type="button" class="icon-btn" aria-label="Close Node Inspection">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="li-body" class="settings-body ov-body li-body"></div>
+
+      <footer class="settings-footer">
+        <button id="li-btn-done" type="button" class="pill-btn primary">Close</button>
       </footer>
     </div>
   </dialog>

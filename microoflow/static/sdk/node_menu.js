@@ -43,6 +43,15 @@ export class NodeMenu {
     this.el.classList.add("hidden");
   }
 
+  toggle(nodeId) {
+    if (this._activeNodeId === nodeId && !this.el.classList.contains("hidden")) {
+      this.close();
+      return;
+    }
+    this.store.select({ kind: "node", id: nodeId });
+    this.open(nodeId);
+  }
+
   reposition() {
     if (!this._activeNodeId || this.el.classList.contains("hidden")) return;
     const b = this.canvasSDK.getNodeBounds(this._activeNodeId);
@@ -160,6 +169,7 @@ export class NodeMenu {
 
   _bindEvents() {
     this.store.on("node:contextmenu", ({ nodeId }) => this.open(nodeId));
+    this.store.on("node:menu:toggle", ({ nodeId }) => this.toggle(nodeId));
     this.store.on("node:settings:open", () => this.close());
 
     this.store.on("selection:change", (sel) => {

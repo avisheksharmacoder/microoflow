@@ -837,3 +837,107 @@ test("CanvasSDK wire interactions: one-click select and right-click round delete
     ctx.env.dispose();
   }
 });
+
+test("ViewportController.fitBounds: frames off-screen and wide multi-node graphs with cached stageRect", () => {
+  const ctx = setupStudio();
+  try {
+    const { env, store, viewport, canvasSDK } = ctx;
+
+    // 1. Empty graph resets to (0, 0, 1)
+    viewport.setTransform(180, -90, 1.4);
+    viewport.fitBounds([]);
+    assert.equal(viewport.x, 0);
+    assert.equal(viewport.y, 0);
+    assert.equal(viewport.scale, 1);
+
+    // 2. Single off-screen node centers cleanly at 100% scale (no over-zoom above 1.0)
+    const n1 = store.addNode("Source", 2200, 1400);
+    env.flushAllRaf();
+    const b1 = canvasSDK.getNodeBounds(n1.id);
+    env.metrics.reset();
+    viewport.fitBounds([b1], { padding: 56 });
+    assert.equal(env.metrics.getBoundingClientRectCalls, 0);
+    assert.equal(viewport.scale, 1);
+
+    const stageRect = env.getStageRectValues();
+    const nodeScreenCx = viewport.x + (b1.x + b1.width / 2) * viewport.scale;
+    const nodeScreenCy = viewport.y + (b1.y + b1.height / 2) * viewport.scale;
+    assert.ok(Math.abs(nodeScreenCx - stageRect.width / 2) < 1);
+    assert.ok(Math.abs(nodeScreenCy - stageRect.height / 2) < 1);
+
+    // 3. Wide multi-node graph zooms out within [minScale, 1.0] so all nodes sit inside stage bounds
+    const n2 = store.addNode("DualIn", -600, -300);
+    env.flushAllRaf();
+    const allBounds = [canvasSDK.getNodeBounds(n1.id), canvasSDK.getNodeBounds(n2.id)];
+    viewport.fitBounds(allBounds, { padding: 48 });
+    assert.ok(viewport.scale >= viewport.minScale && viewport.scale < 1);
+
+    for (const b of allBounds) {
+      const left = viewport.x + b.x * viewport.scale;
+      const top = viewport.y + b.y * viewport.scale;
+      const right = left + b.width * viewport.scale;
+      const bottom = top + b.height * viewport.scale;
+      assert.ok(left >= 0 && top >= 0 && right <= stageRect.width && bottom <= stageRect.height);
+    }
+
+    // 4. Extreme spread clamps at minScale
+    viewport.fitBounds([
+      { x: 0, y: 0, width: 256, height: 140 },
+      { x: 10000, y: 8000, width: 256, height: 140 },
+    ]);
+    assert.equal(viewport.scale, viewport.minScale);
+  } finally {
+    ctx.env.dispose();
+  }
+});
+
+test("CanvasSDK & NodeMenu: header menu trigger button opens, toggles, switches nodes, and respects lock/drag", () => {
+  const ctx = setupStudio();
+  try {
+    const { env, store, canvasSDK, nodeMenu, nodeSettingsDialog, runCalls } = ctx;
+    const n1 = store.addNode("Source", 120, 140);
+    const n2 = store.addNode("DualIn", 480, 140);
+    env.flushAllRaf();
+
+    const n1Trigger = canvasSDK.nodeEls.get(n1.id).querySelector(".mf-node-menu-trigger");
+    const n2Trigger = canvasSDK.nodeEls.get(n2.id).querySelector(".mf-node-menu-trigger");
+    assert.ok(n1Trigger && n2Trigger, "Node header menu trigger buttons must exist");
+
+    // Pointerdown + dblclick on trigger must NOT start node drag or open NodeSettingsDialog
+    n1Trigger.dispatchEvent(createEvent("pointerdown", { button: 0, clientX: 600, clientY: 160, target: n1Trigger }));
+    env.window.dispatchEvent(createEvent("pointermove", { clientX: 740, clientY: 260 }));
+    env.flushAllRaf();
+    env.window.dispatchEvent(createEvent("pointerup", { button: 0 }));
+    assert.equal(n1.x, 120);
+    assert.equal(n1.y, 140);
+
+    n1Trigger.dispatchEvent(createEvent("dblclick", { button: 0, target: n1Trigger }));
+    assert.equal(nodeSettingsDialog.dialogEl.open, false);
+
+    // Click trigger opens NodeMenu for n1; second click toggles it closed
+    n1Trigger.click();
+    assert.equal(nodeMenu.el.classList.contains("hidden"), false);
+    assert.deepEqual(store.selected, { kind: "node", id: n1.id });
+
+    n1Trigger.click();
+    assert.equal(nodeMenu.el.classList.contains("hidden"), true);
+
+    // Open on n1, then click n2 trigger -> switches menu cleanly to n2 and runs n2
+    n1Trigger.click();
+    assert.equal(nodeMenu.el.classList.contains("hidden"), false);
+    n2Trigger.click();
+    assert.equal(nodeMenu.el.classList.contains("hidden"), false);
+    assert.deepEqual(store.selected, { kind: "node", id: n2.id });
+    nodeMenu._btnRun.click();
+    assert.deepEqual(runCalls, [n2.id]);
+    assert.equal(nodeMenu.el.classList.contains("hidden"), true);
+
+    // Works while canvas is locked (menu opens with delete disabled)
+    store.setLocked(true);
+    n1Trigger.click();
+    assert.equal(nodeMenu.el.classList.contains("hidden"), false);
+    assert.equal(nodeMenu._btnDelete.disabled, true);
+  } finally {
+    ctx.env.dispose();
+  }
+});

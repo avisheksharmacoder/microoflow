@@ -45,3 +45,12 @@ def test_js_output_renderers_and_viewer() -> None:
 def test_js_workflows_panel() -> None:
     _run_node_test(JS_TEST_DIR / "workflows_panel.test.mjs")
 
+
+def test_js_logs_panel() -> None:
+    _run_node_test(JS_TEST_DIR / "logs_panel.test.mjs")
+
+
+def test_js_draft_store() -> None:
+    _run_node_test(JS_TEST_DIR / "draft_store.test.mjs")
+
+

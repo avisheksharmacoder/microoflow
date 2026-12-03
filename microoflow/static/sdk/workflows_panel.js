@@ -82,6 +82,7 @@ export class WorkflowsPanel {
     this._needsSaveTargetChoice = Boolean(this.activeName && needsSaveTargetChoice);
     if (this.activeName) this.suggestedName = "";
     this.render();
+    this.store.emit("workflow:meta", { activeName: this.activeName });
   }
 
   setExternalLoad(filename = "") {
@@ -97,6 +98,7 @@ export class WorkflowsPanel {
       this.suggestedName = raw;
     }
     this.render();
+    this.store.emit("workflow:meta", { activeName: this.activeName });
   }
 
   render() {
@@ -340,6 +342,7 @@ export class WorkflowsPanel {
       this.suggestedName = "";
       this._needsSaveTargetChoice = false;
       await this.refresh();
+      this.store.emit("workflow:meta", { activeName: this.activeName });
       this.onNotify(`Saved ${data.filename || `${data.name}.flow.json`}`);
       return true;
     } catch (err) {
@@ -391,6 +394,7 @@ export class WorkflowsPanel {
         }
         if (this.activeName === oldName) {
           this.activeName = data.name;
+          this.store.emit("workflow:meta", { activeName: this.activeName });
         }
         this.closeNameDialog();
         await this.refresh();
@@ -431,6 +435,7 @@ export class WorkflowsPanel {
       if (this.activeName === name) {
         this.activeName = null;
         this._needsSaveTargetChoice = false;
+        this.store.emit("workflow:meta", { activeName: this.activeName });
       }
       this.closeDeleteDialog();
       await this.refresh();

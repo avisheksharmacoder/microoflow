@@ -3,9 +3,9 @@
 Living checklist of remaining engineering, packaging, testing, and Studio UX items to complete before tagging **`v1.0.0`** (plus post-V1 ideas).
 
 **Current Baseline**
-- **Package version:** `0.1.0` ([`pyproject.toml`](../pyproject.toml))
+- **Package version:** `0.2.0` ([`pyproject.toml`](../pyproject.toml))
 - **Built-in Views:** 8 (`MarkdownView`, `HTMLView`, `CsvView`, `JsonView`, `DictView`, `ListView`, `TableView`, `DataView`)
-- **Automated tests:** 62 `pytest` tests (unit, runtime, hot-reload, views, Playwright Chrome E2E) + 21 Node JS SDK/renderer tests (`MICROOFLOW_PERF_STRICT=1`)
+- **Automated tests:** 142 `pytest` tests (unit, runtime, CLI, hot-reload, workflows, views, Playwright Chrome E2E) + 35 Node JS SDK/renderer tests (`MICROOFLOW_PERF_STRICT=1`)
 
 ---
 
@@ -13,10 +13,10 @@ Living checklist of remaining engineering, packaging, testing, and Studio UX ite
 
 - [x] **MF-01 · Add `LICENSE` file**
   - Added MIT [`LICENSE`](../LICENSE) in the repository root and included `/LICENSE` in `sdist` (`pyproject.toml`).
-- [ ] **MF-02 · Add `.gitignore` and initialize Git repository**
-  - Added [`.gitignore`](../.gitignore); initialize `git init` when ready to push.
+- [x] **MF-02 · Add `.gitignore` and initialize Git repository**
+  - Added [`.gitignore`](../.gitignore) and initialized the Git repository (`origin/main`).
 - [ ] **MF-03 · Finalize `pyproject.toml` metadata & bump to `1.0.0`**
-  - Added `authors`, `keywords`, `classifiers`, and `dev` tooling in [`pyproject.toml`](../pyproject.toml); finalize author/email, `[project.urls]`, and bump `version` (`0.1.0` -> `1.0.0`) before publishing.
+  - Added `authors`, `keywords`, `classifiers`, and `dev` tooling in [`pyproject.toml`](../pyproject.toml); finalize author/email, `[project.urls]`, and bump `version` (`0.2.0` -> `1.0.0`) before publishing.
 - [x] **MF-04 · Verify clean wheel/sdist build & fresh-venv install**
   - Built wheel/sdist via `python -m build`, verified `twine check` passes, and verified `microoflow run` / `microoflow serve` inside an isolated venv outside the source tree.
 - [x] **MF-05 · Expand [`README.md`](../README.md)**
@@ -28,18 +28,15 @@ Living checklist of remaining engineering, packaging, testing, and Studio UX ite
 
 ## P1 — High-Impact Studio UX & Data Safety
 
-- [ ] **MF-07 · Auto-persist canvas graph across normal page refreshes (`localStorage`)**
-  - [`microoflow/static/studio/app.js`](../microoflow/static/studio/app.js) only saves `HOT_STATE_KEY` in `sessionStorage` on `static_changed` hot-reloads; manual refresh (`F5`) or tab reload discards the graph.
-  - Persist graph, viewport, and lock state continuously (debounced) to `localStorage`, and ensure inline card edits (`store.setNodeValue` in [`canvas.js`](../microoflow/static/sdk/canvas.js)) emit `"graph:change"` so dirty state stays accurate.
+- [x] **MF-07 · Auto-persist canvas graph across normal page refreshes (`localStorage`)**
+  - Implemented debounced `localStorage` draft persistence (`microoflow_draft_v1`) with `pagehide`/`beforeunload` flush in [`draft_store.js`](../microoflow/static/sdk/draft_store.js) (`DraftPersistence`, `sanitizeSavedState`, `applySavedState`) and integrated into [`app.js`](../microoflow/static/studio/app.js), prioritized behind `sessionStorage` (`HOT_STATE_KEY`) during static hot-reloads; inline card edits via `store.setNodeValue` emit `"graph:change"`.
 - [ ] **MF-08 · Add Unsaved Changes indicator, workflow naming, and Clear Canvas button**
   - `#btn-save` currently hardcodes download filename `"workflow.flow.json"` ([`app.js`](../microoflow/static/studio/app.js)).
   - Add editable workflow title/filename, unsaved indicator (`*`), `beforeunload` warning when dirty, and a **Clear Canvas** action with confirmation.
-- [ ] **MF-09 · Inspect full outputs, `stdout`, and `stderr` for non-`*View` nodes**
-  - `GET /api/inspect/{run_id}/{node_id}` ([`microoflow/server.py`](../microoflow/server.py)) already returns full outputs (`100 KB`), `stdout`, and `stderr` for every node, but standard nodes only display 400-char truncated previews in Execution Logs.
-  - Add an **Inspect** action in `NodeMenu` (or status chip click) opening a modal/drawer view for standard nodes.
-- [ ] **MF-10 · Add "Fit to Content" viewport button**
-  - `ViewportController.reset()` ([`viewport.js`](../microoflow/static/sdk/viewport.js)) always resets to `(0, 0, 1)`, even if nodes are placed off-screen.
-  - Add a Fit-to-View button in the bottom-left HUD (using cached `CanvasSDK.getNodeBounds()` to compute bounding box with padding).
+- [x] **MF-09 · Inspect full outputs, `stdout`, and `stderr` for non-`*View` nodes**
+  - Added full-inspection modal (`#log-inspect-dialog`) in [`logs_panel.js`](../microoflow/static/sdk/logs_panel.js) (`LogsPanel.inspectNode`), triggered from `Inspect` / `truncated · Inspect` pills in Execution Logs to fetch `GET /api/inspect/{run_id}/{node_id}` (up to `100 KB` outputs, `stdout`, and `stderr`, with cached run-data fallback).
+- [x] **MF-10 · Add "Fit to Content" viewport button**
+  - Added `ViewportController.fitBounds(...)` in [`viewport.js`](../microoflow/static/sdk/viewport.js) and the **Fit-to-View** button (`#btn-zoom-fit`) in [`index.html`](../microoflow/static/index.html) and [`app.js`](../microoflow/static/studio/app.js), framing canvas nodes with padding alongside `100%` (`#btn-zoom-reset`).
 - [ ] **MF-11 · Undo / Redo history stack (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`)**
   - Add bounded command/snapshot history in [`GraphStore`](../microoflow/static/sdk/store.js) covering add/remove/move node, add/remove edge, and value edits (coalescing continuous drags into a single history step on `pointerup`).
 - [ ] **MF-12 · Keyboard shortcuts & quick help popover**
@@ -57,16 +54,18 @@ Living checklist of remaining engineering, packaging, testing, and Studio UX ite
   - [`GraphStore.selected`](../microoflow/static/sdk/store.js) only tracks one `{ kind, id }`. Support `Shift+click` and canvas marquee box selection, moving multiple selected nodes together (with zero-DOM-read `CanvasSDK` drag budget preserved), bulk delete, and node duplication.
 - [ ] **MF-15 · Compatible/incompatible socket highlighting during wire drag**
   - [`CanvasSDK`](../microoflow/static/sdk/canvas.js) already pre-builds `_wireTargetCache` at wire-drag start. Mark compatible input sockets vs incompatible/cyclic sockets visually while dragging a wire (zero `getBoundingClientRect` per frame).
-- [ ] **MF-16 · Quick wire disconnect & edge tooltip**
-  - Deleting a wire currently requires clicking it and pressing `Delete`/`Backspace` (or detaching from the input socket). Add right-click / quick delete handle on wires and a hover label showing `source.port -> target.port`.
+- [ ] **MF-16 · Quick wire disconnect & edge tooltip** *(partially completed)*
+  - [x] Right-clicking a wire opens a round delete icon button (`.mf-wire-delete-btn`) at the clicked point to disconnect it in one click.
+  - [ ] Remaining: add a hover edge tooltip showing `source.port -> target.port`.
 - [ ] **MF-17 · Fix clipboard error handling & add View export/download**
   - [`canvas.js`](../microoflow/static/sdk/canvas.js), [`output_viewer.js`](../microoflow/static/sdk/output_viewer.js), and [`markdown.js`](../microoflow/static/sdk/renderers/markdown.js) ignore clipboard promise rejections (`catch(() => {})`) and always show `"Copied"`. Await/handle `writeText()` failures cleanly and add a **Download** button in `OutputViewerDialog` (`.html`, `.md`, `.csv`, `.json`, `.txt`).
-- [ ] **MF-18 · Execution Logs filtering, timestamps, and click-to-focus node**
-  - Add status filter chips (`All`, `Done`, `Error`, `Skipped`), search filter, run history preservation option (currently clears on each run in [`app.js`](../microoflow/static/studio/app.js)), and clicking a log row to center the viewport on that node (`viewport.centerOn(...)`).
+- [ ] **MF-18 · Execution Logs filtering, timestamps, and click-to-focus node** *(partially completed)*
+  - [x] Added status filter chips (`All`, `Errors`, `Done`, `Skipped`) with live counts (`#log-filter-bar`), execution timestamps, `Locate` click-to-center (`viewport.centerOn(...)`), `Copy`, structured `STDOUT`/`STDERR`/`ERROR`/`OUTPUTS` sections, and an 80% full-screen maximize/restore toggle (`#btn-logs-maximize`) in [`logs_panel.js`](../microoflow/static/sdk/logs_panel.js).
+  - [ ] Remaining: text search filter across logs and optional run history preservation across runs.
 - [x] **MF-19 · Friendly port-in-use error handling on server startup**
   - [`App.start()`](../microoflow/app.py) catches `OSError` on bind and prints an actionable message suggesting `--port` / `App(port=...)` before exiting cleanly (`SystemExit(1)`).
-- [ ] **MF-20 · Discoverable header actions & touch/trackpad friendliness**
-  - Add a subtle `⋯` / gear icon button on `.mf-node-header` on hover so users on trackpads/touch devices discover the Run / Settings / Duplicate / Delete menu without knowing right-click exists.
+- [x] **MF-20 · Discoverable header actions & touch/trackpad friendliness**
+  - Added a header `⋯` trigger button (`.mf-node-menu-trigger`) in [`canvas.js`](../microoflow/static/sdk/canvas.js) ([`studio.css`](../microoflow/static/studio.css) hover/selected/touch visibility) paired with `NodeMenu.toggle(...)` in [`node_menu.js`](../microoflow/static/sdk/node_menu.js) so trackpad and touch users can toggle the Run / Settings / Delete menu without right-clicking.
 - [ ] **MF-21 · Optional inline card width/height resize for View nodes**
   - Nodes are fixed at `256px` wide ([`studio.css`](../microoflow/static/studio.css)) and inline `.mf-node-output-scroll` caps at `190px` tall. Consider optional expanded card width or drag-resize handle (while invalidating `CanvasSDK._nodeLayouts` cleanly).
 

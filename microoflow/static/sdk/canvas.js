@@ -207,6 +207,7 @@ export class CanvasSDK {
       }
     });
     this.store.on("node:contextmenu", () => this._closeWireDeleteButton());
+    this.store.on("node:menu:toggle", () => this._closeWireDeleteButton());
     this.store.on("node:settings:open", () => this._closeWireDeleteButton());
 
     this.store.on("graph:reset", () => {
@@ -334,9 +335,31 @@ export class CanvasSDK {
         <span class="mf-status-dot"></span>
         <span class="mf-node-title"></span>
       </div>
-      <span class="mf-node-meta"></span>
+      <div class="mf-node-header-right">
+        <span class="mf-node-meta"></span>
+        <button type="button" class="icon-btn mf-node-menu-trigger" title="Node Actions (Run / Settings / Delete)" aria-label="Node Actions">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="5" cy="12" r="2"></circle>
+            <circle cx="12" cy="12" r="2"></circle>
+            <circle cx="19" cy="12" r="2"></circle>
+          </svg>
+        </button>
+      </div>
     `;
     header.querySelector(".mf-node-title").textContent = schema.type_name;
+
+    const menuTrigger = header.querySelector(".mf-node-menu-trigger");
+    menuTrigger.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+    });
+    menuTrigger.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+    });
+    menuTrigger.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this._closeWireDeleteButton();
+      this.store.emit("node:menu:toggle", { nodeId: node.id, event: e });
+    });
 
     header.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -791,7 +792,7 @@ class TestStudioDragDropE2E:
                 # Click "beta" to load it immediately onto canvas
                 page.locator('.saved-workflow-item[data-workflow-name="beta"]').click()
                 page.wait_for_function(
-                    "() => document.querySelectorAll('.mf-node').length === 1",
+                    "() => Boolean(document.querySelector('.saved-workflow-item[data-workflow-name=\"beta\"].active')) && document.querySelectorAll('.mf-node').length === 1",
                     timeout=3000,
                 )
                 assert (
@@ -933,6 +934,409 @@ class TestStudioDragDropE2E:
                 )
                 overwritten_json = json.loads((wf_dir / "beta_new.flow.json").read_text(encoding="utf-8"))
                 assert overwritten_json["nodes"][0]["type"] == "SourceNode"
+
+                browser.close()
+                assert errors == []
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
+
+    def test_execution_logs_drawer_maximize_80_percent_stderr_filters_and_inspect(
+        self, tmp_path: Path
+    ) -> None:
+        playwright = pytest.importorskip("playwright.sync_api")
+
+        class VerboseLogNode(BaseModel):
+            """Emits long stdout, stderr, and >400 char output for logs testing."""
+
+            input_tag: str = "alpha"
+            output_text: str
+
+            def execute(self) -> None:
+                print(f"STDOUT_HEAD_{self.input_tag}_" + ("s" * 1050) + "_STDOUT_TAIL")
+                print(f"STDERR_WARN_{self.input_tag}_" + ("e" * 1050) + "_STDERR_TAIL", file=sys.stderr)
+                self.output_text = f"FULL_OUT_{self.input_tag}_" + ("X" * 520) + "_OUT_TAIL"
+
+        class ErrLogNode(BaseModel):
+            """Prints stderr and raises an exception."""
+
+            input_msg: str = "boom_logs"
+            output_val: str
+
+            def execute(self) -> None:
+                print("ERR_NODE_STDERR_DETAIL", file=sys.stderr)
+                raise RuntimeError(self.input_msg)
+
+        app = App(title="Logs E2E").register(VerboseLogNode, ErrLogNode, TransformNode)
+        static_dir = Path(__file__).resolve().parent.parent / "microoflow" / "static"
+        server = MicrooflowHTTPServer(
+            ("127.0.0.1", 0),
+            title=app.title,
+            registry=app.registry,
+            runner=app.runner,
+            bus=app.bus,
+            static_dir=static_dir,
+        )
+        host, port = server.server_address
+        base_url = f"http://{host}:{port}"
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
+        thread.start()
+
+        try:
+            with playwright.sync_playwright() as p:
+                try:
+                    browser = p.chromium.launch(channel="chrome", headless=True)
+                except Exception as exc:
+                    pytest.skip(f"Chrome browser unavailable for E2E test: {exc}")
+
+                page = browser.new_page(viewport={"width": 1280, "height": 800})
+                errors: list[str] = []
+                page.on("pageerror", lambda err: errors.append(f"pageerror: {err}"))
+                page.on(
+                    "console",
+                    lambda msg: errors.append(f"console.error: {msg.text}")
+                    if msg.type == "error"
+                    else None,
+                )
+                page.goto(base_url, wait_until="networkidle")
+
+                # 1. Idle logs drawer shows empty state and allows text selection
+                page.locator("#btn-logs").click()
+                drawer = page.locator("#log-drawer")
+                drawer.wait_for(state="visible", timeout=3000)
+                assert page.locator("#log-empty").is_visible()
+                assert drawer.evaluate("el => getComputedStyle(el).userSelect") == "text"
+                page.locator("#btn-logs-close").click()
+
+                # 2. Load graph with off-screen n1, failing n2, and skipped downstream n3
+                flow_path = tmp_path / "logs_test.flow.json"
+                flow_path.write_text(
+                    json.dumps(
+                        {
+                            "version": 1,
+                            "nodes": [
+                                {"id": "n1", "type": "VerboseLogNode", "x": 2200, "y": 1400, "values": {}},
+                                {"id": "n2", "type": "ErrLogNode", "x": 120, "y": 140, "values": {}},
+                                {"id": "n3", "type": "TransformNode", "x": 480, "y": 140, "values": {}},
+                            ],
+                            "edges": [
+                                {
+                                    "id": "e1",
+                                    "source": "n2",
+                                    "source_port": "output_val",
+                                    "target": "n3",
+                                    "target_port": "input_a",
+                                }
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                page.locator("#file-load-input").set_input_files(str(flow_path))
+                page.wait_for_function(
+                    "() => document.querySelectorAll('.mf-node').length === 3",
+                    timeout=5000,
+                )
+
+                # 3. Run workflow and verify done / error / skipped rows & stderr rendering
+                page.locator("#btn-run").click()
+                page.wait_for_function(
+                    "() => document.getElementById('stat-passed').textContent === '1' && document.getElementById('stat-failed').textContent === '1'",
+                    timeout=5000,
+                )
+
+                page.locator("#btn-logs").click()
+                drawer.wait_for(state="visible", timeout=3000)
+
+                done_row = page.locator(".log-row.done")
+                err_row = page.locator(".log-row.error")
+                skip_row = page.locator(".log-row.skipped")
+                assert done_row.count() == 1
+                assert err_row.count() == 1
+                assert skip_row.count() == 1
+
+                assert "STDOUT_HEAD_alpha" in (done_row.text_content() or "")
+                assert "STDERR_WARN_alpha" in (done_row.text_content() or "")
+                assert done_row.locator(".log-trunc-badge").is_visible()
+                assert "ERR_NODE_STDERR_DETAIL" in (err_row.text_content() or "")
+                assert "boom_logs" in (err_row.text_content() or "")
+
+                # 4. Status filters isolate Errors / Done / Skipped cleanly
+                assert page.locator('[data-count-for="all"]').text_content() == "3"
+                assert page.locator('[data-count-for="error"]').text_content() == "1"
+                page.locator('[data-log-filter="error"]').click()
+                assert err_row.is_visible()
+                assert not done_row.is_visible()
+                assert not skip_row.is_visible()
+                page.locator('[data-log-filter="all"]').click()
+                assert done_row.is_visible()
+                assert skip_row.is_visible()
+
+                # 5. Maximize icon button expands logs drawer to 80% full-screen (width & height)
+                compact_box = drawer.bounding_box()
+                assert compact_box is not None and compact_box["height"] <= 300
+
+                page.locator("#btn-logs-maximize").click()
+                assert drawer.evaluate("el => el.classList.contains('maximized')")
+                assert page.locator("#log-drawer-backdrop").is_visible()
+                max_box = drawer.bounding_box()
+                vp = page.evaluate("() => ({ w: window.innerWidth, h: window.innerHeight })")
+                assert max_box is not None
+                assert abs(max_box["width"] - vp["w"] * 0.8) <= 2.5, max_box
+                assert abs(max_box["height"] - vp["h"] * 0.8) <= 2.5, max_box
+
+                # Escape restores compact drawer without closing it
+                page.keyboard.press("Escape")
+                assert not drawer.evaluate("el => el.classList.contains('maximized')")
+                assert drawer.is_visible()
+                restored_box = drawer.bounding_box()
+                assert restored_box is not None and restored_box["height"] <= 300
+
+                # 6. Locate button centers off-screen node n1 inside the visible stage
+                done_row.locator('[data-action="locate"]').click()
+                page.wait_for_timeout(50)
+                assert page.locator('.mf-node[data-node-id="n1"]').evaluate(
+                    "el => el.classList.contains('selected')"
+                )
+                n1_box = page.locator('.mf-node[data-node-id="n1"]').bounding_box()
+                stage_box = page.locator("#canvas-stage").bounding_box()
+                assert n1_box is not None and stage_box is not None
+                n1_cx = n1_box["x"] + n1_box["width"] / 2
+                n1_cy = n1_box["y"] + n1_box["height"] / 2
+                assert stage_box["x"] <= n1_cx <= stage_box["x"] + stage_box["width"]
+                assert stage_box["y"] <= n1_cy <= stage_box["y"] + stage_box["height"]
+
+                # 7. Inspect button (and truncated badge) fetches /api/inspect and displays full >400 char output & full stdout/stderr
+                done_row.locator('.log-action-btn[data-action="inspect"]').click()
+                inspect_dialog = page.locator("#log-inspect-dialog")
+                inspect_dialog.wait_for(state="visible", timeout=3000)
+                page.wait_for_function(
+                    "() => (document.getElementById('li-body')?.textContent || '').includes('_OUT_TAIL')",
+                    timeout=5000,
+                )
+                inspect_text = page.locator("#li-body").text_content() or ""
+                assert "_STDOUT_TAIL" in inspect_text
+                assert "_STDERR_TAIL" in inspect_text
+                assert "_OUT_TAIL" in inspect_text
+                page.locator("#li-btn-done").click()
+                assert not inspect_dialog.evaluate("el => el.open")
+
+                # Clicking truncated badge also opens full inspection modal
+                done_row.locator(".log-trunc-badge").click()
+                inspect_dialog.wait_for(state="visible", timeout=3000)
+                page.wait_for_function(
+                    "() => (document.getElementById('li-body')?.textContent || '').includes('_OUT_TAIL')",
+                    timeout=5000,
+                )
+                page.locator("#li-btn-close").click()
+                assert not inspect_dialog.evaluate("el => el.open")
+
+                # 8. Clear resets log rows back to empty state
+                page.locator("#btn-logs-clear").click()
+                assert page.locator(".log-row").count() == 0
+                assert page.locator("#log-empty").is_visible()
+
+                browser.close()
+                assert errors == []
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
+
+    def test_refresh_safety_local_storage_draft_persistence(self) -> None:
+        playwright = pytest.importorskip("playwright.sync_api")
+        server, base_url, thread = _start_studio_server()
+
+        try:
+            with playwright.sync_playwright() as p:
+                try:
+                    browser = p.chromium.launch(channel="chrome", headless=True)
+                except Exception as exc:
+                    pytest.skip(f"Chrome browser unavailable for E2E test: {exc}")
+
+                page = browser.new_page(viewport={"width": 1280, "height": 800})
+                errors: list[str] = []
+                page.on("pageerror", lambda err: errors.append(f"pageerror: {err}"))
+                page.on(
+                    "console",
+                    lambda msg: errors.append(f"console.error: {msg.text}")
+                    if msg.type == "error"
+                    else None,
+                )
+                page.goto(base_url, wait_until="networkidle")
+
+                # 1. Build unsaved graph: 2 nodes, wire, inline edit, move, zoom, and lock
+                page.locator(".palette-item", has_text="SourceNode").drag_to(
+                    page.locator("#canvas-stage"),
+                    target_position={"x": 220, "y": 240},
+                )
+                page.locator(".palette-item", has_text="TransformNode").drag_to(
+                    page.locator("#canvas-stage"),
+                    target_position={"x": 620, "y": 240},
+                )
+                out_sock = page.locator(
+                    '.mf-node[data-node-id="n1"] .mf-socket[data-direction="output"][data-port-name="output_text"]'
+                ).bounding_box()
+                in_sock = page.locator(
+                    '.mf-node[data-node-id="n2"] .mf-socket[data-direction="input"][data-port-name="input_a"]'
+                ).bounding_box()
+                assert out_sock is not None and in_sock is not None
+                page.mouse.move(out_sock["x"] + out_sock["width"] / 2, out_sock["y"] + out_sock["height"] / 2)
+                page.mouse.down()
+                page.mouse.move(in_sock["x"] + in_sock["width"] / 2, in_sock["y"] + in_sock["height"] / 2, steps=6)
+                page.mouse.up()
+
+                page.locator('.mf-node[data-node-id="n1"] .mf-port-row[data-port-name="input_msg"] input').fill("draft_kept_val")
+                page.locator("#btn-zoom-in").click()
+                page.locator("#btn-lock").click()
+                zoom_before = page.locator("#btn-zoom-reset").text_content()
+                world_before = page.locator("#canvas-world").evaluate("el => el.style.transform")
+
+                # 2. Immediately reload page (pagehide flush) without manual Ctrl+S
+                page.reload(wait_until="networkidle")
+                page.wait_for_function(
+                    "() => document.querySelectorAll('.mf-node').length === 2",
+                    timeout=5000,
+                )
+                assert page.locator("#wire-edges .wire-group").count() == 1
+                assert (
+                    page.locator('.mf-node[data-node-id="n1"] .mf-port-row[data-port-name="input_msg"] input').input_value()
+                    == "draft_kept_val"
+                )
+                assert page.locator("#btn-zoom-reset").text_content() == zoom_before
+                assert page.locator("#canvas-world").evaluate("el => el.style.transform") == world_before
+                assert page.locator("#btn-lock").get_attribute("aria-pressed") == "true"
+                _assert_all_edges_aligned(page)
+
+                # 3. Unlock, delete all nodes, reload -> canvas remains empty
+                page.locator("#btn-lock").click()
+                for nid in ["n1", "n2"]:
+                    page.locator(f'.mf-node[data-node-id="{nid}"] .mf-node-header').click()
+                    page.keyboard.press("Delete")
+                assert page.locator(".mf-node").count() == 0
+
+                page.reload(wait_until="networkidle")
+                assert page.locator(".mf-node").count() == 0
+                assert page.locator("#empty-hint").is_visible()
+
+                browser.close()
+                assert errors == []
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
+
+    def test_fit_to_view_and_header_menu_trigger_discoverability(self, tmp_path: Path) -> None:
+        playwright = pytest.importorskip("playwright.sync_api")
+        server, base_url, thread = _start_studio_server()
+
+        try:
+            with playwright.sync_playwright() as p:
+                try:
+                    browser = p.chromium.launch(channel="chrome", headless=True)
+                except Exception as exc:
+                    pytest.skip(f"Chrome browser unavailable for E2E test: {exc}")
+
+                page = browser.new_page(viewport={"width": 1280, "height": 800})
+                errors: list[str] = []
+                page.on("pageerror", lambda err: errors.append(f"pageerror: {err}"))
+                page.on(
+                    "console",
+                    lambda msg: errors.append(f"console.error: {msg.text}")
+                    if msg.type == "error"
+                    else None,
+                )
+                page.goto(base_url, wait_until="networkidle")
+
+                # 1. Load workflow whose nodes are far off-screen
+                flow_path = tmp_path / "offscreen.flow.json"
+                flow_path.write_text(
+                    json.dumps(
+                        {
+                            "version": 1,
+                            "nodes": [
+                                {"id": "n1", "type": "SourceNode", "x": -900, "y": -500, "values": {}},
+                                {"id": "n2", "type": "TransformNode", "x": 2400, "y": 1500, "values": {}},
+                            ],
+                            "edges": [
+                                {
+                                    "id": "e1",
+                                    "source": "n1",
+                                    "source_port": "output_text",
+                                    "target": "n2",
+                                    "target_port": "input_a",
+                                }
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                page.locator("#file-load-input").set_input_files(str(flow_path))
+                page.wait_for_function(
+                    "() => document.querySelectorAll('.mf-node').length === 2",
+                    timeout=5000,
+                )
+
+                # 2. Click Fit-to-View -> frames both off-screen nodes inside #canvas-stage
+                page.locator("#btn-zoom-fit").click()
+                page.wait_for_timeout(40)
+                stage_box = page.locator("#canvas-stage").bounding_box()
+                assert stage_box is not None
+                for nid in ("n1", "n2"):
+                    nb = page.locator(f'.mf-node[data-node-id="{nid}"]').bounding_box()
+                    assert nb is not None
+                    assert nb["x"] >= stage_box["x"] - 1
+                    assert nb["y"] >= stage_box["y"] - 1
+                    assert nb["x"] + nb["width"] <= stage_box["x"] + stage_box["width"] + 1
+                    assert nb["y"] + nb["height"] <= stage_box["y"] + stage_box["height"] + 1
+                assert page.locator("#btn-zoom-reset").text_content() != "100%"
+                _assert_all_edges_aligned(page)
+
+                # 100% reset button still resets strictly to (0, 0, 1)
+                page.locator("#btn-zoom-reset").click()
+                assert page.locator("#btn-zoom-reset").text_content() == "100%"
+                reset_transform = page.locator("#canvas-world").evaluate("el => el.style.transform")
+                assert "translate3d(0px, 0px, 0px)" in reset_transform
+                assert "scale(1)" in reset_transform
+
+                # Fit again so n1 is clearly visible and interactable
+                page.locator("#btn-zoom-fit").click()
+                page.wait_for_timeout(40)
+
+                # 3. Left-click subtle header ... trigger opens NodeMenu & runs single node
+                trigger = page.locator('.mf-node[data-node-id="n1"] .mf-node-menu-trigger')
+                assert trigger.is_visible()
+                trigger.click()
+                menu = page.locator(".mf-node-menu")
+                menu.wait_for(state="visible", timeout=3000)
+
+                # Second click on trigger toggles menu closed
+                trigger.click()
+                assert menu.evaluate("el => el.classList.contains('hidden')")
+
+                # Open via trigger and execute single node via Run button
+                trigger.click()
+                menu.wait_for(state="visible", timeout=3000)
+                menu.locator('[data-action="run"]').click()
+                page.wait_for_function(
+                    "() => document.getElementById('stat-passed').textContent === '1'",
+                    timeout=5000,
+                )
+
+                # Dragging via center of node header still moves node cleanly
+                hdr = page.locator('.mf-node[data-node-id="n1"] .mf-node-header').bounding_box()
+                n1_before = page.locator('.mf-node[data-node-id="n1"]').bounding_box()
+                assert hdr is not None and n1_before is not None
+                page.mouse.move(hdr["x"] + hdr["width"] / 2, hdr["y"] + hdr["height"] / 2)
+                page.mouse.down()
+                page.mouse.move(hdr["x"] + hdr["width"] / 2 + 60, hdr["y"] + hdr["height"] / 2 + 40, steps=6)
+                page.mouse.up()
+                n1_after = page.locator('.mf-node[data-node-id="n1"]').bounding_box()
+                assert n1_after is not None
+                assert abs((n1_after["x"] - n1_before["x"]) - 60) < 3
 
                 browser.close()
                 assert errors == []

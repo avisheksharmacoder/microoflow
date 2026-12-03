@@ -84,6 +84,61 @@ export class ViewportController {
     this.setTransform(0, 0, 1);
   }
 
+  fitBounds(boundsList, { padding = 56 } = {}) {
+    if (!Array.isArray(boundsList) || boundsList.length === 0) {
+      this.reset();
+      return;
+    }
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let count = 0;
+
+    for (const b of boundsList) {
+      if (!b) continue;
+      const x = Number(b.x);
+      const y = Number(b.y);
+      const w = Number(b.width);
+      const h = Number(b.height);
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) {
+        continue;
+      }
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x + Math.max(1, w));
+      maxY = Math.max(maxY, y + Math.max(1, h));
+      count++;
+    }
+
+    if (count === 0) {
+      this.reset();
+      return;
+    }
+
+    const rect = this.getStageRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      this.reset();
+      return;
+    }
+
+    const availW = Math.max(1, rect.width - padding * 2);
+    const availH = Math.max(1, rect.height - padding * 2);
+    const contentW = Math.max(1, maxX - minX);
+    const contentH = Math.max(1, maxY - minY);
+
+    const scale = Math.max(
+      this.minScale,
+      Math.min(1.0, availW / contentW, availH / contentH)
+    );
+    const centerX = minX + contentW / 2;
+    const centerY = minY + contentH / 2;
+    const nextX = rect.width / 2 - centerX * scale;
+    const nextY = rect.height / 2 - centerY * scale;
+    this.setTransform(nextX, nextY, scale);
+  }
+
   centerOn(worldX, worldY) {
     const rect = this.getStageRect();
     this.x = rect.width / 2 - worldX * this.scale;

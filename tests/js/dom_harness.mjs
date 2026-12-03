@@ -288,6 +288,9 @@ export class MockElement {
     this.width = 196;
     this.height = 128;
     this.open = false;
+    this.scrollTop = 0;
+    this._scrollHeight = null;
+    this._clientHeight = null;
     this._canvas2d = null;
 
     this.dataset = new Proxy(
@@ -540,7 +543,21 @@ export class MockElement {
   }
 
   get clientHeight() {
+    if (this._clientHeight !== null) return this._clientHeight;
     return this.ownerDocument._env.measureLocalBox(this).height;
+  }
+
+  set clientHeight(v) {
+    this._clientHeight = Number(v);
+  }
+
+  get scrollHeight() {
+    if (this._scrollHeight !== null) return this._scrollHeight;
+    return this.clientHeight;
+  }
+
+  set scrollHeight(v) {
+    this._scrollHeight = Number(v);
   }
 
   getBoundingClientRect() {

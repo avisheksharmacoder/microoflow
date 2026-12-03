@@ -4,6 +4,7 @@ __pycache__/
 *$py.class
 *.so
 *.egg-info/
+.eggs/
 .Python
 build/
 dist/
@@ -19,20 +20,29 @@ env/
 .mypy_cache/
 .ruff_cache/
 .coverage
+.coverage.*
+coverage.xml
 htmlcov/
+playwright-report/
+test-results/
+node_modules/
 
-# Local workflow exports
+# Local workflow storage & exports
+saved_workflows/
 *.flow.json
+*.tmp
 
 # Secrets & credentials
 .env
 .env.*
+!.env.example
 .pypirc
 
 # Editor & OS files
 .vscode/
 .idea/
 Thumbs.db
+desktop.ini
 .DS_Store
 
 
