@@ -92,7 +92,13 @@ microoflow serve main:app
 ```
 
 ## Output
-![Microoflow Studio](https://raw.githubusercontent.com/avisheksharmacoder/microoflow/main/images/microoflow-studio.png)
+
+#### Light mode
+![Microoflow Studio](https://raw.githubusercontent.com/avisheksharmacoder/microoflow/main/images/microoflow-studio-light.png)
+
+
+#### Dark mode
+![Microoflow Studio](https://raw.githubusercontent.com/avisheksharmacoder/microoflow/main/images/microoflow-studio-dark.png)
 
 ## CLI
 
