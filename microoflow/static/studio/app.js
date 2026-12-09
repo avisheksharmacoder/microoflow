@@ -4,10 +4,11 @@ import { LogsPanel } from "../sdk/logs_panel.js";
 import { MiniMap } from "../sdk/minimap.js";
 import { NodeMenu, NodeSettingsDialog } from "../sdk/node_menu.js";
 import { OutputViewerDialog } from "../sdk/output_viewer.js";
-import { VIEW_META } from "../sdk/renderers/base.js";
 import { GraphStore } from "../sdk/store.js";
 import { ViewportController } from "../sdk/viewport.js";
 import { WorkflowsPanel } from "../sdk/workflows_panel.js";
+import { PaletteController } from "./palette.js";
+import { StudioSyncClient } from "./sse_client.js";
 
 const SETTINGS_KEY = "microoflow_settings_v1";
 const HOT_STATE_KEY = "microoflow_hot_state_v1";
@@ -76,9 +77,6 @@ const el = {
 const store = new GraphStore();
 const viewport = new ViewportController(el.stage, el.world);
 let toastTimer = null;
-let spawnOffset = 0;
-let currentBootId = null;
-let sseDisconnected = false;
 
 function showToast(message, kind = "info") {
   el.toast.textContent = message;
@@ -90,6 +88,12 @@ function showToast(message, kind = "info") {
 
 const outputViewerDialog = new OutputViewerDialog({
   dialogEl: el.outputViewerDialog,
+  store,
+  onNotify: showToast,
+});
+
+const nodeSettingsDialog = new NodeSettingsDialog({
+  dialogEl: el.nodeSettingsDialog,
   store,
   onNotify: showToast,
 });
@@ -112,12 +116,6 @@ const minimap = new MiniMap({
   store,
   viewport,
   canvasSDK,
-});
-
-const nodeSettingsDialog = new NodeSettingsDialog({
-  dialogEl: el.nodeSettingsDialog,
-  store,
-  onNotify: showToast,
 });
 
 const nodeMenu = new NodeMenu({
@@ -173,6 +171,15 @@ const draftPersistence = new DraftPersistence({
   workflowsPanel,
 });
 
+const palette = new PaletteController({
+  listEl: el.paletteList,
+  searchEl: el.nodeSearch,
+  stageEl: el.stage,
+  store,
+  viewport,
+  onNotify: showToast,
+});
+
 /* ---------------- Settings (Theme & Font) ---------------- */
 
 function loadSettings() {
@@ -198,8 +205,7 @@ function applySettings({ theme = "dark", font = "sans" }) {
   requestAnimationFrame(() => canvasSDK.refreshAllEdges());
 }
 
-const initialSettings = { theme: "dark", font: "sans", ...loadSettings() };
-applySettings(initialSettings);
+applySettings({ theme: "dark", font: "sans", ...loadSettings() });
 
 function openSettings() {
   el.settingsDialog.showModal();
@@ -224,7 +230,7 @@ el.fontSelect.addEventListener("change", () => {
   });
 });
 
-/* ---------------- LeftPane Collapse / Expand & Palette ---------------- */
+/* ---------------- LeftPane Collapse / Expand & Empty Hint ---------------- */
 
 function setPaneCollapsed(collapsed) {
   el.leftPane.classList.toggle("collapsed", collapsed);
@@ -238,97 +244,6 @@ function setPaneCollapsed(collapsed) {
 
 el.btnPaneCollapse.addEventListener("click", () => setPaneCollapsed(true));
 el.btnPaneExpand.addEventListener("click", () => setPaneCollapsed(false));
-
-function renderPalette(filterText = "") {
-  const query = filterText.trim().toLowerCase();
-  el.paletteList.innerHTML = "";
-
-  for (const spec of store.schemas.values()) {
-    const viewLabel = spec.view_kind ? VIEW_META[spec.view_kind]?.badge || spec.view_kind : "";
-    if (
-      query &&
-      !spec.type_name.toLowerCase().includes(query) &&
-      !spec.description.toLowerCase().includes(query) &&
-      !viewLabel.toLowerCase().includes(query)
-    ) {
-      continue;
-    }
-
-    const card = document.createElement("div");
-    card.className = "palette-item";
-    card.draggable = true;
-    card.innerHTML = `
-      <div class="palette-item-head">
-        <span class="palette-item-name"></span>
-        <span class="palette-item-meta">
-          <span class="palette-item-counts"></span>
-        </span>
-      </div>
-      <div class="palette-item-desc"></div>
-    `;
-    card.querySelector(".palette-item-name").textContent = spec.type_name;
-    const metaEl = card.querySelector(".palette-item-meta");
-    if (spec.view_kind) {
-      const viewBadge = document.createElement("span");
-      viewBadge.className = "palette-view-badge";
-      viewBadge.textContent = viewLabel;
-      viewBadge.dataset.viewKind = spec.view_kind;
-      metaEl.prepend(viewBadge);
-    }
-    card.querySelector(".palette-item-counts").textContent = `${spec.inputs.length} in · ${spec.outputs.length} out`;
-    const descEl = card.querySelector(".palette-item-desc");
-    if (spec.description) {
-      descEl.textContent = spec.description;
-    } else {
-      descEl.classList.add("hidden");
-    }
-
-    card.addEventListener("dragstart", (e) => {
-      if (store.locked) {
-        e.preventDefault();
-        showToast("Unlock canvas to add nodes.", "error");
-        return;
-      }
-      e.dataTransfer.setData("text/microoflow-node", spec.type_name);
-      e.dataTransfer.effectAllowed = "copy";
-    });
-
-    card.addEventListener("dblclick", () => {
-      if (store.locked) {
-        showToast("Unlock canvas to add nodes.", "error");
-        return;
-      }
-      const rect = el.stage.getBoundingClientRect();
-      const center = viewport.screenToWorld(rect.width / 2, rect.height / 2);
-      const shift = (spawnOffset++ % 6) * 28;
-      store.addNode(spec.type_name, center.x - 128 + shift, center.y - 70 + shift);
-    });
-
-    el.paletteList.appendChild(card);
-  }
-}
-
-el.nodeSearch.addEventListener("input", () => renderPalette(el.nodeSearch.value));
-
-// Canvas drop target for palette nodes
-el.stage.addEventListener("dragover", (e) => {
-  if (e.dataTransfer.types.includes("text/microoflow-node")) {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "copy";
-  }
-});
-
-el.stage.addEventListener("drop", (e) => {
-  const typeName = e.dataTransfer.getData("text/microoflow-node");
-  if (!typeName) return;
-  e.preventDefault();
-  if (store.locked) {
-    showToast("Unlock canvas to add nodes.", "error");
-    return;
-  }
-  const worldPt = viewport.clientToWorld(e.clientX, e.clientY);
-  store.addNode(typeName, worldPt.x - 128, worldPt.y - 24);
-});
 
 function syncEmptyHint() {
   el.emptyHint.classList.toggle("hidden", store.nodes.size > 0);
@@ -429,7 +344,7 @@ el.fileLoadInput.addEventListener("change", async () => {
   }
 });
 
-/* ---------------- Run / Stop & Live SSE Stream ---------------- */
+/* ---------------- Run / Stop & Hot-State Helpers ---------------- */
 
 function setRunningUI(isRunning) {
   store.running = isRunning;
@@ -529,186 +444,19 @@ function restoreHotState() {
   return false;
 }
 
-function reloadStylesheets() {
-  const links = document.querySelectorAll('link[rel="stylesheet"]');
-  for (const link of links) {
-    const baseHref = link.getAttribute("href")?.split("?")[0];
-    if (!baseHref) continue;
-    link.addEventListener(
-      "load",
-      () => {
-        minimap.invalidateTheme();
-        minimap.scheduleDraw();
-        requestAnimationFrame(() => canvasSDK.refreshAllEdges());
-      },
-      { once: true }
-    );
-    link.setAttribute("href", `${baseHref}?v=${Date.now()}`);
-  }
-}
-
-async function handleBackendReload(newBootId) {
-  currentBootId = newBootId;
-  setRunningUI(false);
-
-  try {
-    const res = await fetch("/api/nodes", { cache: "no-store" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (data.boot_id) currentBootId = data.boot_id;
-    if (data.title) {
-      el.studioTitle.textContent = data.title;
-      document.title = data.title;
-    }
-    const summary = store.syncSchemas(data.nodes || []);
-    renderPalette(el.nodeSearch.value);
-    await workflowsPanel.refresh();
-    logsPanel.setRunMeta("Reloaded");
-
-    const notes = [];
-    if (summary.removedNodes > 0) notes.push(`removed ${summary.removedNodes} node(s)`);
-    if (summary.removedEdges > 0) notes.push(`dropped ${summary.removedEdges} wire(s)`);
-    const extra = notes.length > 0 ? ` (${notes.join(", ")})` : "";
-    showToast(`Code reloaded · ${(data.nodes || []).length} node(s)${extra}`);
-  } catch (err) {
-    showToast(`Reload sync failed: ${err.message}`, "error");
-  }
-}
-
-async function fetchAndRenderNodeView(runId, nodeId) {
-  try {
-    const res = await fetch(
-      `/api/inspect/${encodeURIComponent(runId)}/${encodeURIComponent(nodeId)}`,
-      { cache: "no-store" }
-    );
-    if (!res.ok) return;
-    const data = await res.json();
-    if (!data?.view) return;
-    const node = store.nodes.get(nodeId);
-    if (!node || store.activeRunId !== runId || node.status !== "done") return;
-    store.setNodeViewData(nodeId, data.view);
-  } catch {
-    // Keep card responsive if inspection fetch fails or is superseded
-  }
-}
-
-function connectSSE() {
-  const sse = new EventSource("/api/events");
-  sse.onerror = () => {
-    if (!sseDisconnected) {
-      sseDisconnected = true;
-      logsPanel.setRunMeta("Reconnecting...");
-    }
-  };
-
-  sse.onmessage = (evt) => {
-    let msg;
-    try {
-      msg = JSON.parse(evt.data);
-    } catch {
-      return;
-    }
-
-    switch (msg.event) {
-      case "server_hello":
-        if (sseDisconnected) {
-          sseDisconnected = false;
-        }
-        if (currentBootId && msg.boot_id && msg.boot_id !== currentBootId) {
-          handleBackendReload(msg.boot_id);
-        } else {
-          if (!currentBootId && msg.boot_id) currentBootId = msg.boot_id;
-          if (el.logRunMeta.textContent === "Reconnecting...") {
-            logsPanel.setRunMeta("Idle");
-          }
-        }
-        break;
-
-      case "static_changed":
-        if (msg.kind === "css") {
-          reloadStylesheets();
-          showToast("Styles reloaded");
-        } else {
-          saveHotState();
-          window.location.reload();
-        }
-        break;
-
-      case "run_started":
-        store.setActiveRunId(msg.run_id);
-        setRunningUI(true);
-        store.setStats(0, 0);
-        logsPanel.setRunStarted(msg.run_id, msg.total_nodes);
-        break;
-
-      case "node_running":
-        store.setNodeStatus(msg.node_id, "running");
-        break;
-
-      case "node_done": {
-        store.setNodeStatus(msg.node_id, "done", { durationMs: msg.duration_ms });
-        store.setStats(msg.passed, msg.failed);
-
-        const viewKind = msg.view_kind || store.getSchema(msg.type_name)?.view_kind || null;
-        if (viewKind) {
-          fetchAndRenderNodeView(msg.run_id, msg.node_id);
-        }
-
-        logsPanel.appendEntry({
-          runId: msg.run_id,
-          nodeId: msg.node_id,
-          typeName: msg.type_name,
-          status: "done",
-          durationMs: msg.duration_ms,
-          ts: msg.ts,
-          stdout: msg.stdout || "",
-          stderr: msg.stderr || "",
-          outputs: msg.outputs || {},
-          viewKind,
-        });
-        break;
-      }
-
-      case "node_error":
-        store.setNodeStatus(msg.node_id, "error", {
-          durationMs: msg.duration_ms,
-          error: msg.error,
-        });
-        store.setStats(msg.passed, msg.failed);
-        logsPanel.appendEntry({
-          runId: msg.run_id,
-          nodeId: msg.node_id,
-          typeName: msg.type_name,
-          status: "error",
-          durationMs: msg.duration_ms,
-          ts: msg.ts,
-          stdout: msg.stdout || "",
-          stderr: msg.stderr || "",
-          error: msg.error || "",
-        });
-        break;
-
-      case "node_skipped":
-        store.setNodeStatus(msg.node_id, "skipped", { error: msg.reason });
-        store.setStats(msg.passed, msg.failed);
-        logsPanel.appendEntry({
-          runId: msg.run_id,
-          nodeId: msg.node_id,
-          typeName: msg.type_name,
-          status: "skipped",
-          ts: msg.ts,
-          reason: msg.reason || "",
-        });
-        break;
-
-      case "run_finished":
-        setRunningUI(false);
-        store.setStats(msg.passed, msg.failed);
-        logsPanel.setRunFinished(msg);
-        break;
-    }
-  };
-}
+const syncClient = new StudioSyncClient({
+  store,
+  logsPanel,
+  workflowsPanel,
+  palette,
+  minimap,
+  canvasSDK,
+  logRunMetaEl: el.logRunMeta,
+  studioTitleEl: el.studioTitle,
+  onSetRunning: setRunningUI,
+  onSaveHotState: saveHotState,
+  onNotify: showToast,
+});
 
 /* ---------------- Boot Studio ---------------- */
 
@@ -717,13 +465,13 @@ async function boot() {
     const res = await fetch("/api/nodes", { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    currentBootId = data.boot_id || null;
+    syncClient.setInitialBootId(data.boot_id);
     if (data.title) {
       el.studioTitle.textContent = data.title;
       document.title = data.title;
     }
     store.setSchemas(data.nodes || []);
-    renderPalette();
+    palette.render();
     await workflowsPanel.refresh();
     if (restoreHotState()) {
       showToast("UI reloaded");
@@ -733,7 +481,7 @@ async function boot() {
         minimap.scheduleDraw();
       });
     }
-    connectSSE();
+    syncClient.connect();
     minimap.scheduleDraw();
   } catch (err) {
     showToast(`Failed to connect to Microoflow runtime: ${err.message}`, "error");
@@ -741,4 +489,3 @@ async function boot() {
 }
 
 boot();
-

@@ -866,9 +866,11 @@ export function createStudioEnvironment({ stageRect: initialStageRect } = {}) {
     }
     if (el.classList.contains("mf-wire-delete-btn")) {
       const pos = parseTransformTranslate3dScale(el.style.transform);
-      const left = stageRect.left + pos.x;
-      const top = stageRect.top + pos.y;
-      return { left, top, width: 30, height: 30, right: left + 30, bottom: top + 30 };
+      const scaled = 30 * pos.scale;
+      const offset = (30 - scaled) / 2;
+      const left = stageRect.left + pos.x + offset;
+      const top = stageRect.top + pos.y + offset;
+      return { left, top, width: scaled, height: scaled, right: left + scaled, bottom: top + scaled };
     }
     const vp = parseTransformTranslate3dScale(worldEl.style.transform);
     const nodeEl = el.classList.contains("mf-node") ? el : el.closest(".mf-node");

@@ -1,3 +1,5 @@
+import { createEl, createSvgIcon } from "./dom.js";
+
 /**
  * Floating right-click mini-dialog (Run / Settings / Delete) above a node
  * and per-instance Node Settings modal dialog.
@@ -10,7 +12,7 @@ export class NodeMenu {
     this.canvasSDK = canvasSDK;
     this.onRunNode = onRunNode;
     this.onOpenSettings = onOpenSettings;
-    this.onNotify = onNotify || (() => {});
+    this.onNotify = onNotify || (() => { });
 
     this._activeNodeId = null;
     this._raf = null;
@@ -109,51 +111,76 @@ export class NodeMenu {
   }
 
   _buildShell() {
-    const el = document.createElement("aside");
-    el.className = "floating-pill mf-node-menu hidden";
+    const el = createEl("aside", "floating-pill mf-node-menu hidden");
     el.setAttribute("role", "toolbar");
     el.setAttribute("aria-label", "Node Actions");
-    el.innerHTML = `
-      <button type="button" class="icon-btn mf-node-menu-btn run" data-action="run" title="Run Node" aria-label="Run Node">
-        <svg viewBox="0 0 24 24" fill="currentColor">
-          <polygon points="7 4 20 12 7 20 7 4"></polygon>
-        </svg>
-      </button>
-      <button type="button" class="icon-btn mf-node-menu-btn settings" data-action="settings" title="Node Settings" aria-label="Node Settings">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="3"></circle>
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c0 .66.39 1.26 1 1.51.2.08.42.12.64.12H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-        </svg>
-      </button>
-      <span class="pill-divider"></span>
-      <button type="button" class="icon-btn mf-node-menu-btn delete" data-action="delete" title="Delete Node" aria-label="Delete Node">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="3 6 5 6 21 6"></polyline>
-          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
-          <path d="M10 11v6"></path>
-          <path d="M14 11v6"></path>
-          <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
-        </svg>
-      </button>
-    `;
+
+    const runBtn = createEl("button", "icon-btn mf-node-menu-btn run");
+    runBtn.type = "button";
+    runBtn.dataset.action = "run";
+    runBtn.title = "Run Node";
+    runBtn.setAttribute("aria-label", "Run Node");
+    runBtn.appendChild(
+      createSvgIcon(
+        "0 0 24 24",
+        [{ tag: "polygon", attrs: { points: "7 4 20 12 7 20 7 4" } }],
+        { fill: "currentColor", stroke: null, "stroke-width": null, "stroke-linecap": null, "stroke-linejoin": null }
+      )
+    );
+
+    const settingsBtn = createEl("button", "icon-btn mf-node-menu-btn settings");
+    settingsBtn.type = "button";
+    settingsBtn.dataset.action = "settings";
+    settingsBtn.title = "Node Settings";
+    settingsBtn.setAttribute("aria-label", "Node Settings");
+    settingsBtn.appendChild(
+      createSvgIcon("0 0 24 24", [
+        { tag: "circle", attrs: { cx: 12, cy: 12, r: 3 } },
+        {
+          tag: "path",
+          attrs: {
+            d: "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c0 .66.39 1.26 1 1.51.2.08.42.12.64.12H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z",
+          },
+        },
+      ])
+    );
+
+    const divider = createEl("span", "pill-divider");
+
+    const deleteBtn = createEl("button", "icon-btn mf-node-menu-btn delete");
+    deleteBtn.type = "button";
+    deleteBtn.dataset.action = "delete";
+    deleteBtn.title = "Delete Node";
+    deleteBtn.setAttribute("aria-label", "Delete Node");
+    deleteBtn.appendChild(
+      createSvgIcon("0 0 24 24", [
+        { tag: "polyline", attrs: { points: "3 6 5 6 21 6" } },
+        { tag: "path", attrs: { d: "M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" } },
+        { tag: "path", attrs: { d: "M10 11v6" } },
+        { tag: "path", attrs: { d: "M14 11v6" } },
+        { tag: "path", attrs: { d: "M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" } },
+      ])
+    );
+
+    el.append(runBtn, settingsBtn, divider, deleteBtn);
 
     el.addEventListener("pointerdown", (e) => e.stopPropagation());
     el.addEventListener("wheel", (e) => e.stopPropagation());
     el.addEventListener("contextmenu", (e) => e.preventDefault());
 
-    el.querySelector('[data-action="run"]').addEventListener("click", () => {
+    runBtn.addEventListener("click", () => {
       const nodeId = this._activeNodeId;
       this.close();
       if (nodeId) this.onRunNode(nodeId);
     });
 
-    el.querySelector('[data-action="settings"]').addEventListener("click", () => {
+    settingsBtn.addEventListener("click", () => {
       const nodeId = this._activeNodeId;
       this.close();
       if (nodeId) this.onOpenSettings(nodeId);
     });
 
-    el.querySelector('[data-action="delete"]').addEventListener("click", () => {
+    deleteBtn.addEventListener("click", () => {
       const nodeId = this._activeNodeId;
       if (!nodeId) return;
       if (this.store.locked) {
@@ -213,7 +240,7 @@ export class NodeSettingsDialog {
   constructor({ dialogEl, store, onNotify }) {
     this.dialogEl = dialogEl;
     this.store = store;
-    this.onNotify = onNotify || (() => {});
+    this.onNotify = onNotify || (() => { });
 
     this._nodeId = null;
     this._controls = [];
@@ -258,7 +285,7 @@ export class NodeSettingsDialog {
     this._btnReset.disabled = locked || schema.inputs.length === 0;
     this._btnApply.disabled = locked || schema.inputs.length === 0;
 
-    this._fieldsEl.innerHTML = "";
+    this._fieldsEl.textContent = "";
     if (schema.inputs.length === 0) {
       const empty = document.createElement("div");
       empty.className = "ns-empty";

@@ -4,7 +4,8 @@ Microoflow is a pure-Python visual workflow runtime and zero-bundler web Studio 
 
 - **Python requirement:** `>= 3.10`
 - **Core dependency:** `pydantic >= 2.7, < 3.0`
-- **Public package exports:** `from microoflow import App, GraphError, NodeContractError, MarkdownView, HTMLView, CsvView, JsonView, DictView, ListView, TableView, DataView`
+- **Public package exports:** `from microoflow import App, GraphError, NodeContractError, NodeRunRecord, RunContext, WorkflowStorageError, WorkflowStore, MarkdownView, HTMLView, CsvView, JsonView, DictView, ListView, TableView, DataView, __version__`
+- **Runnable examples:** See [docs/examples/README.md](examples/README.md) for 6 single-file example apps.
 
 ---
 
@@ -440,3 +441,16 @@ Microoflow Studio runs in the browser at `http://<host>:<port>` with zero build 
   - `node_error`: `run_id`, `node_id`, `type_name`, `duration_ms`, `stdout` (<= 1000 chars), `stderr` (<= 1000 chars), `error`, `passed`, `failed`
   - `node_skipped`: `run_id`, `node_id`, `type_name`, `reason`, `passed`, `failed`
   - `run_finished`: `run_id`, `status` (`"completed" | "failed" | "cancelled"`), `passed`, `failed`
+
+---
+
+## 10. Single-File Example Apps
+
+See [docs/examples/README.md](examples/README.md) for runnable, stdlib-only single-file applications covering all Microoflow capabilities:
+
+- [ex01_views_showcase.py](examples/ex01_views_showcase.py) — All 8 `*View` mixins, `TableView` pass-through, `Annotated` / `Optional` / `Field(default_factory=...)`, and custom objects in `DataView`.
+- [ex02_async_and_errors.py](examples/ex02_async_and_errors.py) — `async def execute(self)`, mutable fan-out isolation, `stdout`/`stderr` capture, and downstream error skipping.
+- [ex03_csv_sqlite_report.py](examples/ex03_csv_sqlite_report.py) — CSV ingestion, in-memory `sqlite3` aggregation, and multi-view reporting.
+- [ex04_headless_runner.py](examples/ex04_headless_runner.py) — Programmatic `app.runner.run_sync()`, `target_node_id` subgraph runs, `WorkflowStore`, `app.run_file()`, and `GraphError` handling.
+- [ex05_log_triage_incident_hub.py](examples/ex05_log_triage_incident_hub.py) — Production log triage, p95 SLA computation, incident clustering, runbook matching, and a 5-panel Studio dashboard.
+- [ex06_repo_code_quality_scanner.py](examples/ex06_repo_code_quality_scanner.py) — Local Python `ast` codebase quality & dependency scanner with pass-through `TableView` release gate and CSV/Markdown/HTML scorecards.

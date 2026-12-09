@@ -152,6 +152,29 @@ test("ViewportController: cursor-anchored zoom, pan, and left-pane collapse rect
     pane.dispatchEvent(createEvent("wheel", { clientX: 100, clientY: 100, deltaY: -120, target: pane }));
     assert.equal(viewport.scale, prevScale);
 
+    // Wheel inside overflowing .mf-table-wrap (even horizontal-only) does NOT zoom canvas; non-overflowing table DOES zoom
+    const prevX = viewport.x;
+    const prevY = viewport.y;
+    const mockScroll = env.document.createElement("div");
+    mockScroll.className = "mf-node-output-scroll";
+    const mockWrap = env.document.createElement("div");
+    mockWrap.className = "mf-table-wrap";
+    const mockCell = env.document.createElement("td");
+    mockWrap.appendChild(mockCell);
+    mockScroll.appendChild(mockWrap);
+    env.stageEl.appendChild(mockScroll);
+    let wrapScrollW = 480;
+    const wrapClientW = 240;
+    Object.defineProperty(mockWrap, "scrollWidth", { get: () => wrapScrollW });
+    Object.defineProperty(mockWrap, "clientWidth", { get: () => wrapClientW });
+    mockCell.dispatchEvent(createEvent("wheel", { clientX: 400, clientY: 260, deltaY: -120, target: mockCell }));
+    assert.equal(viewport.scale, prevScale);
+    wrapScrollW = 240;
+    mockCell.dispatchEvent(createEvent("wheel", { clientX: 400, clientY: 260, deltaY: -120, target: mockCell }));
+    assert.notEqual(viewport.scale, prevScale);
+    mockScroll.remove();
+    viewport.setTransform(prevX, prevY, prevScale);
+
     // Background drag pan
     env.stageEl.dispatchEvent(createEvent("pointerdown", { button: 0, clientX: 500, clientY: 300, target: env.stageEl }));
     env.stageEl.dispatchEvent(createEvent("pointermove", { clientX: 580, clientY: 340, target: env.stageEl }));
@@ -710,15 +733,22 @@ test("CanvasSDK wire interactions: one-click select and right-click round delete
     assert.ok(Math.abs(rect1.left + rect1.width / 2 - clickX) <= 1);
     assert.ok(Math.abs(rect1.top + rect1.height / 2 - clickY) <= 1);
 
-    // Pan & zoom keeps round delete button anchored to the exact world point on the wire
+    // Pan & zoom keeps round delete button anchored to the exact world point and scaled uniformly
     const worldAnchor = viewport.clientToWorld(clickX, clickY);
     viewport.setTransform(48, -32, 1.5);
     const stageRect = env.getStageRectValues();
     const expectedScreenX = stageRect.left + worldAnchor.x * viewport.scale + viewport.x;
     const expectedScreenY = stageRect.top + worldAnchor.y * viewport.scale + viewport.y;
     const rectZoomed = deleteBtn.getBoundingClientRect();
+    assert.ok(Math.abs(rectZoomed.width - 45) <= 0.1);
+    assert.ok(Math.abs(rectZoomed.height - 45) <= 0.1);
     assert.ok(Math.abs(rectZoomed.left + rectZoomed.width / 2 - expectedScreenX) <= 1);
     assert.ok(Math.abs(rectZoomed.top + rectZoomed.height / 2 - expectedScreenY) <= 1);
+
+    viewport.setTransform(0, 0, 0.5);
+    const rectZoomedOut = deleteBtn.getBoundingClientRect();
+    assert.ok(Math.abs(rectZoomedOut.width - 15) <= 0.1);
+    assert.ok(Math.abs(rectZoomedOut.height - 15) <= 0.1);
 
     // 4. Clicking the round delete button deletes e1 and restores unwired input state
     deleteBtn.click();

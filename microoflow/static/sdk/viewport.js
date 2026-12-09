@@ -1,3 +1,11 @@
+function _hasScrollOverflow(el) {
+  return Boolean(
+    el &&
+      ((el.scrollHeight || 0) > (el.clientHeight || 0) ||
+        (el.scrollWidth || 0) > (el.clientWidth || 0))
+  );
+}
+
 /**
  * Pan & cursor-anchored zoom controller with CSS dot-grid sync.
  */
@@ -194,12 +202,9 @@ export class ViewportController {
       "wheel",
       (e) => {
         if (e.target.closest(".log-drawer") || e.target.closest(".left-pane")) return;
+        const tableBox = e.target.closest(".mf-table-wrap");
         const scrollBox = e.target.closest(".mf-node-output-scroll");
-        if (
-          scrollBox &&
-          ((scrollBox.scrollHeight || 0) > (scrollBox.clientHeight || 0) ||
-            (scrollBox.scrollWidth || 0) > (scrollBox.clientWidth || 0))
-        ) {
+        if (_hasScrollOverflow(tableBox) || _hasScrollOverflow(scrollBox)) {
           return;
         }
         e.preventDefault();

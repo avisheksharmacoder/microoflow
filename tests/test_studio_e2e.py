@@ -626,8 +626,57 @@ class TestStudioDragDropE2E:
                 assert delete_btn.evaluate("el => getComputedStyle(el).borderRadius") in ("999px", "50%")
                 assert delete_btn.evaluate("el => getComputedStyle(el).backgroundColor") == "rgba(255, 92, 114, 0.5)"
 
-                # 3. Clicking the round delete icon removes e1 and restores unwired state on n2.input_a
+                # Live wheel zoom while open scales the delete button uniformly around its wire anchor
+                page.mouse.move(p_ctx["x"], p_ctx["y"])
+                page.mouse.wheel(0, -120)
+                page.mouse.wheel(0, -120)
+                page.wait_for_function(
+                    "() => Number(/scale\\(([\\d.]+)\\)/.exec(document.getElementById('canvas-world').style.transform)[1]) > 1.15",
+                    timeout=3000,
+                )
+                wheel_in_box = delete_btn.bounding_box()
+                wheel_in_scale = page.evaluate(
+                    "() => Number(/scale\\(([\\d.]+)\\)/.exec(document.getElementById('canvas-world').style.transform)[1])"
+                )
+                assert wheel_in_box is not None and wheel_in_scale > 1.15
+                assert abs(wheel_in_box["width"] - wheel_in_box["height"]) < 0.5
+                assert abs(wheel_in_box["width"] - 30 * wheel_in_scale) <= 1.5
+                p_ctx_wheel = _wire_screen_point("e1", 0.72)
+                assert abs((wheel_in_box["x"] + wheel_in_box["width"] / 2) - p_ctx_wheel["x"]) <= 2.0
+                assert abs((wheel_in_box["y"] + wheel_in_box["height"] / 2) - p_ctx_wheel["y"]) <= 2.0
+
+                # Zooming in/out via canvas zoom controls also scales newly opened wire delete buttons
+                page.locator("#btn-zoom-reset").click()
+                page.locator("#btn-zoom-in").click()
+                page.locator("#btn-zoom-in").click()
+                p_ctx_zoomed_in = _wire_screen_point("e1", 0.72)
+                page.mouse.click(p_ctx_zoomed_in["x"], p_ctx_zoomed_in["y"], button="right")
+                delete_btn.wait_for(state="visible", timeout=3000)
+                zoomed_in_box = delete_btn.bounding_box()
+                zoomed_in_scale = page.evaluate(
+                    "() => Number(/scale\\(([\\d.]+)\\)/.exec(document.getElementById('canvas-world').style.transform)[1])"
+                )
+                assert zoomed_in_box is not None and zoomed_in_scale > 1.2
+                assert abs(zoomed_in_box["width"] - zoomed_in_box["height"]) < 0.5
+                assert abs(zoomed_in_box["width"] - 30 * zoomed_in_scale) <= 1.5
+
+                page.locator("#btn-zoom-reset").click()
+                page.locator("#btn-zoom-out").click()
+                page.locator("#btn-zoom-out").click()
+                p_ctx_zoomed_out = _wire_screen_point("e1", 0.72)
+                page.mouse.click(p_ctx_zoomed_out["x"], p_ctx_zoomed_out["y"], button="right")
+                delete_btn.wait_for(state="visible", timeout=3000)
+                zoomed_out_box = delete_btn.bounding_box()
+                zoomed_out_scale = page.evaluate(
+                    "() => Number(/scale\\(([\\d.]+)\\)/.exec(document.getElementById('canvas-world').style.transform)[1])"
+                )
+                assert zoomed_out_box is not None and zoomed_out_scale < 1.0
+                assert abs(zoomed_out_box["width"] - zoomed_out_box["height"]) < 0.5
+                assert abs(zoomed_out_box["width"] - 30 * zoomed_out_scale) <= 1.5
+
+                # 3. Clicking the zoomed round delete icon removes e1 and restores unwired state on n2.input_a
                 delete_btn.click()
+                page.locator("#btn-zoom-reset").click()
                 page.wait_for_function(
                     "() => document.querySelectorAll('#wire-edges .wire-group').length === 1",
                     timeout=3000,
@@ -652,13 +701,14 @@ class TestStudioDragDropE2E:
                 delete_btn.wait_for(state="visible", timeout=3000)
                 assert not delete_btn.is_disabled()
 
-                # Light theme also renders 50% translucent red background (--err-half)
+                # Light theme also renders 50% translucent red background (--err-half) with white icon
                 page.locator("#btn-settings").click()
                 page.locator('[data-theme-choice="light"]').click()
                 page.locator("#settings-dialog button.pill-btn.primary").click()
                 page.mouse.click(p_e2["x"], p_e2["y"], button="right")
                 delete_btn.wait_for(state="visible", timeout=3000)
                 assert delete_btn.evaluate("el => getComputedStyle(el).backgroundColor") == "rgba(225, 57, 84, 0.5)"
+                assert delete_btn.evaluate("el => getComputedStyle(el).color") == "rgb(255, 255, 255)"
 
                 delete_btn.click()
                 assert page.locator("#wire-edges .wire-group").count() == 0
@@ -1063,6 +1113,52 @@ class TestStudioDragDropE2E:
                 assert done_row.locator(".log-trunc-badge").is_visible()
                 assert "ERR_NODE_STDERR_DETAIL" in (err_row.text_content() or "")
                 assert "boom_logs" in (err_row.text_content() or "")
+
+                log_styles = page.evaluate(
+                    """() => {
+                        const pick = (sel) => {
+                            const el = document.querySelector(sel);
+                            const c = el ? getComputedStyle(el) : null;
+                            return c ? {
+                                bg: c.backgroundColor,
+                                borderLeftWidth: c.borderLeftWidth,
+                                color: c.color,
+                            } : null;
+                        };
+                        return {
+                            doneRow: pick('.log-row.done'),
+                            errRow: pick('.log-row.error'),
+                            skipRow: pick('.log-row.skipped'),
+                            outputsSec: pick('.log-section.outputs'),
+                            outputsLabel: pick('.log-section.outputs .log-section-label'),
+                            outKey: pick('.log-section.outputs .log-output-key'),
+                            outType: pick('.log-section.outputs .log-output-type'),
+                            outPreview: pick('.log-section.outputs .log-output-preview'),
+                            errSec: pick('.log-section.error'),
+                            errLabel: pick('.log-section.error .log-section-label'),
+                            errPre: pick('.log-section.error .log-section-pre'),
+                            skipSec: pick('.log-section.skipped'),
+                            skipLabel: pick('.log-section.skipped .log-section-label'),
+                            skipText: pick('.log-section.skipped .log-section-text'),
+                        };
+                    }"""
+                )
+                assert log_styles["doneRow"]["borderLeftWidth"] == "1px"
+                assert log_styles["errRow"]["borderLeftWidth"] == "1px"
+                assert log_styles["skipRow"]["borderLeftWidth"] == "1px"
+                assert log_styles["outputsSec"]["bg"] == "rgba(45, 212, 143, 0.05)"
+                assert log_styles["outputsSec"]["borderLeftWidth"] == "0px"
+                assert log_styles["outputsLabel"]["color"] == "rgb(45, 212, 143)"
+                assert log_styles["outKey"]["color"] == "rgb(45, 212, 143)"
+                assert log_styles["outType"]["color"] == "rgb(45, 212, 143)"
+                assert log_styles["outPreview"]["color"] == "rgb(238, 241, 248)"
+                assert log_styles["errSec"]["borderLeftWidth"] == "0px"
+                assert log_styles["errLabel"]["color"] == "rgb(255, 92, 114)"
+                assert log_styles["errPre"]["color"] == "rgb(238, 241, 248)"
+                assert log_styles["skipSec"]["bg"] == "rgba(245, 185, 66, 0.05)"
+                assert log_styles["skipSec"]["borderLeftWidth"] == "0px"
+                assert log_styles["skipLabel"]["color"] == "rgb(245, 185, 66)"
+                assert log_styles["skipText"]["color"] == "rgb(238, 241, 248)"
 
                 # 4. Status filters isolate Errors / Done / Skipped cleanly
                 assert page.locator('[data-count-for="all"]').text_content() == "3"

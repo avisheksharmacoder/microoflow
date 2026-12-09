@@ -1,3 +1,5 @@
+import { createEl, createSvgIcon } from "./dom.js";
+
 /**
  * Project-local Saved Workflows panel (`saved_workflows/`),
  * Save / Rename name prompt modal, and 2-step permanent delete confirmation.
@@ -105,7 +107,7 @@ export class WorkflowsPanel {
     if (this.countEl) {
       this.countEl.textContent = String(this.workflows.length);
     }
-    this.listEl.innerHTML = "";
+    this.listEl.textContent = "";
 
     if (this.workflows.length === 0) {
       const empty = document.createElement("div");
@@ -131,34 +133,32 @@ export class WorkflowsPanel {
       const actions = document.createElement("div");
       actions.className = "saved-workflow-actions";
 
-      const renameBtn = document.createElement("button");
+      const renameBtn = createEl("button", "icon-btn saved-wf-btn rename");
       renameBtn.type = "button";
-      renameBtn.className = "icon-btn saved-wf-btn rename";
       renameBtn.dataset.action = "rename";
       renameBtn.title = "Rename Workflow";
       renameBtn.setAttribute("aria-label", `Rename ${item.name}`);
-      renameBtn.innerHTML = `
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 20h9"></path>
-          <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path>
-        </svg>
-      `;
+      renameBtn.appendChild(
+        createSvgIcon("0 0 24 24", [
+          { tag: "path", attrs: { d: "M12 20h9" } },
+          { tag: "path", attrs: { d: "M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5z" } },
+        ])
+      );
 
-      const deleteBtn = document.createElement("button");
+      const deleteBtn = createEl("button", "icon-btn saved-wf-btn delete");
       deleteBtn.type = "button";
-      deleteBtn.className = "icon-btn saved-wf-btn delete";
       deleteBtn.dataset.action = "delete";
       deleteBtn.title = "Delete Workflow";
       deleteBtn.setAttribute("aria-label", `Delete ${item.name}`);
-      deleteBtn.innerHTML = `
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polyline points="3 6 5 6 21 6"></polyline>
-          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
-          <path d="M10 11v6"></path>
-          <path d="M14 11v6"></path>
-          <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
-        </svg>
-      `;
+      deleteBtn.appendChild(
+        createSvgIcon("0 0 24 24", [
+          { tag: "polyline", attrs: { points: "3 6 5 6 21 6" } },
+          { tag: "path", attrs: { d: "M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" } },
+          { tag: "path", attrs: { d: "M10 11v6" } },
+          { tag: "path", attrs: { d: "M14 11v6" } },
+          { tag: "path", attrs: { d: "M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" } },
+        ])
+      );
 
       actions.append(renameBtn, deleteBtn);
       row.append(nameEl, actions);

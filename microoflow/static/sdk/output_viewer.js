@@ -71,6 +71,8 @@ export class OutputViewerDialog {
       }
     }
 
+    this._bodyEl.scrollTop = 0;
+    this._bodyEl.scrollLeft = 0;
     renderer.render(this._bodyEl, payload, { mode: "modal", raw: this._rawMode });
   }
 

@@ -1,12 +1,9 @@
+import { areTypesCompatible } from "./type_rules.js";
+
 /**
  * Reactive in-memory graph store for Microoflow Canvas SDK.
  */
-export function areTypesCompatible(srcKind, dstKind) {
-  if (srcKind === "any" || dstKind === "any") return true;
-  if (srcKind === dstKind) return true;
-  if (srcKind === "int" && dstKind === "float") return true;
-  return false;
-}
+export { areTypesCompatible };
 
 function _getOrCreateBucket(map, key, Factory) {
   let bucket = map.get(key);

@@ -1,3 +1,5 @@
+import { copyTextSafe, createEl } from "../dom.js";
+
 /**
  * Shared DOM helpers, formatting utilities, and base class for Microoflow native output views.
  */
@@ -12,12 +14,7 @@ export const VIEW_META = {
   data: { badge: "DATA", title: "Python Data" },
 };
 
-export function createEl(tag, className = "", text = null) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== null && text !== undefined) node.textContent = String(text);
-  return node;
-}
+export { copyTextSafe, createEl };
 
 export function appendText(parent, text) {
   if (!text) return;
@@ -111,22 +108,6 @@ export function renderTruncationBanner(container, payload) {
       createEl("div", "mf-view-trunc-note", "Payload truncated at server inspection limit.")
     );
   }
-}
-
-export function copyTextSafe(text, { onSuccess, onError } = {}) {
-  const writeText = typeof navigator !== "undefined" ? navigator?.clipboard?.writeText : null;
-  if (typeof writeText === "function") {
-    try {
-      Promise.resolve(writeText.call(navigator.clipboard, text)).then(
-        () => onSuccess?.(),
-        (err) => onError?.(err)
-      );
-    } catch (err) {
-      onError?.(err);
-    }
-    return;
-  }
-  onSuccess?.();
 }
 
 export class BaseViewRenderer {

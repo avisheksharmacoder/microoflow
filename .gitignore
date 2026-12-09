@@ -26,6 +26,8 @@ htmlcov/
 playwright-report/
 test-results/
 node_modules/
+website-app/
+docs/future-tasks/
 
 # Local workflow storage & exports
 saved_workflows/

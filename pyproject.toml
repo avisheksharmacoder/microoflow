@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "microoflow"
-version = "0.2.0"
+version = "0.3.0"
 description = "Lightweight pure-Python visual workflow runtime and zero-bundler Studio for Pydantic nodes."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -70,6 +70,14 @@ include = [
     "/README.md",
     "/LICENSE",
     "/pyproject.toml",
+]
+exclude = [
+    "**/__pycache__",
+    "**/*.py[co]",
+    "/docs/future-tasks",
+    "/docs/future-todo-tasks.md",
+    "/docs/drag-drop-optimization-plan.md",
+    "/docs/v1-issue-tracker.md",
 ]
 
 [tool.pytest.ini_options]

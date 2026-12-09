@@ -696,8 +696,13 @@ test("CanvasSDK view panel layout parity and OutputViewerDialog copy/cancel/back
     dialogEl.querySelector("#ov-btn-copy").click();
     assert.equal(notifications[notifications.length - 1], "Copied output to clipboard");
 
+    const ovBody = env.document.getElementById("ov-body");
+    ovBody.scrollTop = 180;
+    ovBody.scrollLeft = 45;
     dialogEl.querySelector('[data-ov-mode="raw"]').click();
-    assert.ok(env.document.getElementById("ov-body").querySelector(".mf-raw-lines"));
+    assert.ok(ovBody.querySelector(".mf-raw-lines"));
+    assert.equal(ovBody.scrollTop, 0);
+    assert.equal(ovBody.scrollLeft, 0);
 
     // Backdrop click closes dialog
     dialogEl.dispatchEvent(createEvent("click", { target: dialogEl }));

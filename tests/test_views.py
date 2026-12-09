@@ -1005,3 +1005,218 @@ class TestViewStudioE2E:
             server.shutdown()
             server.server_close()
             thread.join(timeout=2.0)
+
+    def test_table_view_scroll_and_sticky_header_in_chrome(self) -> None:
+        playwright = pytest.importorskip("playwright.sync_api")
+
+        class LargeTableSource(BaseModel):
+            output_rows: list[dict[str, Any]]
+
+            def execute(self) -> None:
+                self.output_rows = [
+                    {
+                        "id": i,
+                        "service": f"service-worker-{i:03d}",
+                        "region": f"us-east-zone-{i % 4}",
+                        "endpoint": f"https://internal.cluster.local/v1/pipelines/job_{i:03d}/metrics",
+                        "owner": f"platform-team-{i % 3}",
+                        "cluster": f"prod-k8s-cluster-{i % 5}",
+                        "tier": f"critical-service-tier-{i % 3}",
+                        "trace_id": f"trace-00000000-0000-4000-8000-{i:012d}",
+                        "p95_ms": round(12.5 + i * 0.7, 1),
+                        "rps": 100 + i * 3,
+                        "healthy": i % 2 == 0,
+                        "notes": f"automated throughput sample row #{i:03d} with extra horizontal width",
+                    }
+                    for i in range(120)
+                ]
+
+        class WideTableNode(TableView, BaseModel):
+            input_data: list[dict[str, Any]]
+
+        app = App(title="Table Scroll E2E").register(LargeTableSource, WideTableNode)
+        static_dir = Path(__file__).resolve().parent.parent / "microoflow" / "static"
+        server = MicrooflowHTTPServer(
+            ("127.0.0.1", 0),
+            title=app.title,
+            registry=app.registry,
+            runner=app.runner,
+            bus=app.bus,
+            static_dir=static_dir,
+        )
+        host, port = server.server_address
+        base_url = f"http://{host}:{port}"
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
+        thread.start()
+
+        try:
+            with playwright.sync_playwright() as p:
+                try:
+                    browser = p.chromium.launch(channel="chrome", headless=True)
+                except Exception as exc:
+                    pytest.skip(f"Chrome browser unavailable for E2E test: {exc}")
+
+                page = browser.new_page(viewport={"width": 1280, "height": 800})
+                errors: list[str] = []
+                page.on("pageerror", lambda err: errors.append(f"pageerror: {err}"))
+                page.on(
+                    "console",
+                    lambda msg: errors.append(f"console.error: {msg.text}")
+                    if msg.type == "error"
+                    else None,
+                )
+
+                page.goto(base_url, wait_until="networkidle")
+                flow_payload = {
+                    "version": 1,
+                    "nodes": [
+                        {"id": "n_src", "type": "LargeTableSource", "x": 40, "y": 120, "values": {}},
+                        {"id": "n_tbl", "type": "WideTableNode", "x": 420, "y": 120, "values": {}},
+                    ],
+                    "edges": [
+                        {
+                            "id": "e1",
+                            "source": "n_src",
+                            "source_port": "output_rows",
+                            "target": "n_tbl",
+                            "target_port": "input_data",
+                        }
+                    ],
+                }
+                page.evaluate(
+                    """(flow) => {
+                        const input = document.getElementById("file-load-input");
+                        const file = new File([JSON.stringify(flow)], "table.flow.json", { type: "application/json" });
+                        const dt = new DataTransfer();
+                        dt.items.add(file);
+                        input.files = dt.files;
+                        input.dispatchEvent(new Event("change", { bubbles: true }));
+                    }""",
+                    flow_payload,
+                )
+                page.wait_for_function("() => document.querySelectorAll('.mf-node').length === 2")
+
+                page.locator("#btn-run").click()
+                page.wait_for_function(
+                    "() => document.getElementById('stat-passed').textContent === '2'",
+                    timeout=5000,
+                )
+                page.wait_for_function(
+                    "() => document.querySelectorAll('.mf-node-output:not(.hidden) .mf-table tbody tr').length === 80",
+                    timeout=5000,
+                )
+
+                # Inline card table scrolls inside .mf-table-wrap with sticky header and does not zoom canvas
+                inline_metrics = page.evaluate(
+                    """() => {
+                        const scrollEl = document.querySelector('.mf-node[data-node-id="n_tbl"] .mf-node-output-scroll');
+                        const wrap = scrollEl.querySelector('.mf-table-wrap');
+                        wrap.scrollTop = 260;
+                        const thRect = wrap.querySelector('thead th').getBoundingClientRect();
+                        const wrapRect = wrap.getBoundingClientRect();
+                        return {
+                            outerOverflowsY: scrollEl.scrollHeight > scrollEl.clientHeight + 1,
+                            wrapScrollH: wrap.scrollHeight,
+                            wrapClientH: wrap.clientHeight,
+                            wrapScrollW: wrap.scrollWidth,
+                            wrapClientW: wrap.clientWidth,
+                            wrapScrollTop: wrap.scrollTop,
+                            thTopDelta: Math.abs(thRect.top - wrapRect.top),
+                        };
+                    }"""
+                )
+                assert inline_metrics["outerOverflowsY"] is False
+                assert inline_metrics["wrapScrollH"] > inline_metrics["wrapClientH"]
+                assert inline_metrics["wrapScrollW"] > inline_metrics["wrapClientW"]
+                assert inline_metrics["wrapScrollTop"] > 0
+                assert inline_metrics["thTopDelta"] <= 2
+
+                # Wheel over inline .mf-table-wrap must NOT zoom canvas
+                wrap_box_inline = page.locator('.mf-node[data-node-id="n_tbl"] .mf-table-wrap').bounding_box()
+                assert wrap_box_inline is not None
+                page.mouse.move(wrap_box_inline["x"] + 40, wrap_box_inline["y"] + 40)
+                page.mouse.wheel(0, -180)
+                assert page.locator("#btn-zoom-reset").text_content() == "100%"
+
+                # Expand TableView into modal dialog
+                page.locator('.mf-node[data-node-id="n_tbl"] .mf-view-btn.expand').click()
+                dialog = page.locator("#output-viewer-dialog")
+                dialog.wait_for(state="visible", timeout=3000)
+
+                modal_before = page.evaluate(
+                    """() => {
+                        const ovBody = document.getElementById('ov-body');
+                        const wrap = ovBody.querySelector('.mf-table-wrap');
+                        const filter = ovBody.querySelector('.mf-table-filter');
+                        return {
+                            ovBodyOverflowsY: ovBody.scrollHeight > ovBody.clientHeight + 1,
+                            wrapScrollH: wrap.scrollHeight,
+                            wrapClientH: wrap.clientHeight,
+                            wrapScrollW: wrap.scrollWidth,
+                            wrapClientW: wrap.clientWidth,
+                            filterY: filter.getBoundingClientRect().y,
+                            wrapY: wrap.getBoundingClientRect().y,
+                        };
+                    }"""
+                )
+                assert modal_before["ovBodyOverflowsY"] is False
+                assert modal_before["wrapScrollH"] > modal_before["wrapClientH"] + 100
+                assert modal_before["wrapScrollW"] > modal_before["wrapClientW"] + 50
+
+                # Scroll modal table vertically + horizontally and check filter bar & sticky header stay pinned
+                modal_after = page.evaluate(
+                    """() => {
+                        const ovBody = document.getElementById('ov-body');
+                        const wrap = ovBody.querySelector('.mf-table-wrap');
+                        const filter = ovBody.querySelector('.mf-table-filter');
+                        wrap.scrollTop = 500;
+                        wrap.scrollLeft = 220;
+                        const thRect = wrap.querySelector('thead th').getBoundingClientRect();
+                        const wrapRect = wrap.getBoundingClientRect();
+                        return {
+                            wrapScrollTop: wrap.scrollTop,
+                            wrapScrollLeft: wrap.scrollLeft,
+                            ovBodyScrollTop: ovBody.scrollTop,
+                            filterY: filter.getBoundingClientRect().y,
+                            thTopDelta: Math.abs(thRect.top - wrapRect.top),
+                        };
+                    }"""
+                )
+                assert modal_after["wrapScrollTop"] >= 400
+                assert modal_after["wrapScrollLeft"] >= 150
+                assert modal_after["ovBodyScrollTop"] == 0
+                assert abs(modal_after["filterY"] - modal_before["filterY"]) <= 1
+                assert modal_after["thTopDelta"] <= 2
+
+                # Switching Rendered -> Raw -> Rendered resets scroll and keeps Raw mode scrollable on #ov-body
+                page.locator('#ov-mode-toggle [data-ov-mode="raw"]').click()
+                raw_metrics = page.evaluate(
+                    """() => {
+                        const ovBody = document.getElementById('ov-body');
+                        return {
+                            hasRawLines: Boolean(ovBody.querySelector('.mf-raw-lines')),
+                            scrollTop: ovBody.scrollTop,
+                            scrollH: ovBody.scrollHeight,
+                            clientH: ovBody.clientHeight,
+                        };
+                    }"""
+                )
+                assert raw_metrics["hasRawLines"] is True
+                assert raw_metrics["scrollTop"] == 0
+                assert raw_metrics["scrollH"] > raw_metrics["clientH"]
+
+                page.locator('#ov-mode-toggle [data-ov-mode="rendered"]').click()
+                assert page.evaluate("() => document.getElementById('ov-body').scrollTop") == 0
+                assert page.locator("#ov-body .mf-table-wrap").count() == 1
+
+                page.locator("#ov-btn-close").click()
+                assert dialog.evaluate("el => !el.open")
+
+                browser.close()
+                assert errors == []
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
