@@ -2,31 +2,22 @@
 
 Lightweight pure-Python visual workflow runtime and zero-bundler web Studio built around plain Pydantic `BaseModel` nodes.
 
-The **o** in Micro-**o**-flow means **Optimized.**
-
-Microoflow is designed to entirely change how you program workflows. Now, you can do it in native Python, No third type, No syntax, No BS. Just Pure, Simple, Pythonic Code only.
-
-Oh yes, you get a Studio too. Damn right 😎.
-
+Define workflow steps as standard Python classes with typed `input*` / `output*` fields and a synchronous or `async` `execute(self)` method. Wire them visually in **Microoflow Studio**, inspect rich rendered outputs live, save portable `.flow.json` graphs, and run pipelines headlessly in scripts or CI.
 
 - **Python:** `>= 3.10`
-- **Core dependency:** `pydantic >= 2.7, < 3.0`
-- **Zero frontend build tooling:** Vanilla HTML, CSS, and ES modules bundled directly inside the package
+- **Runtime dependency:** `pydantic >= 2.7, < 3.0` (the only runtime requirement)
+- **Zero frontend build tooling:** Self-contained vanilla HTML, CSS, and ES modules bundled directly inside the Python package
+- **License:** MIT
 
+## Highlights
 
-# Features 🐍
-1. **Zero dependencies:** No dependencies, No cross platform bundling, No OS native views, No C/C++/Rust runtimes, No multi-gigabyte downloads, No Docker files, No foreign tool installations, No Npm, No Crap Boostrapping. 
-2. **Dead Simple Design:** Made for users first, Python developers second. There is no third type.
-3. **Pythonic:** You use standard python features (Classes, Pydantic, Typing) to define your workflows. Nothing else.  
-4. **No Syntax:** All you need to write is 1 class, 1 function for one Node. LOL.
-4. **Modern UI:** Smooth Fluid UX, User Friendly Interface for Low Cognitive Design Load. 
-5. **Live Feedback:** Change Python code, your Workflows update in real time, without any browser Reload.   
-6. **Fast and Lightweight:** Uses Python, Pydanctic, HTML, CSS and Vanilla JavaScript only. No Webpack, No Vite, No Rollup, No Parcel, No Bundler at all. 
-7. **Export and Share:** Save your workflows as JSON files and share them with others.  
-8. **Theme Support:** Choose between Light and Dark themes. AI themes coming soon.  
-9. **Node Customization:** 100% Customizable Nodes to fit your needs at any scale.  
-10. **Open Source:** Open source, Free, no Paywalls 🤑.
-
+1. **Single Runtime Dependency:** Requires only `pydantic` — no Node.js, Webpack, Vite, Docker, native GUI toolkits, or external broker/database setup.
+2. **Pure Python Node Contract:** Standard `BaseModel` classes define nodes; `input*` fields become left input ports and `output*` fields become right output ports.
+3. **Compile-Time & Runtime Type Safety:** Checks DAG acyclicity and port type compatibility (`int -> float` widening supported; mismatched wires blocked) before executing with strict Pydantic validation.
+4. **Zero-Bundler Visual Studio:** Searchable node palette, smooth pan/zoom canvas, magnetic Bezier wiring, mini-map, dark/light themes, Sans/Mono/Rounded typography presets, and debounced `localStorage` draft recovery.
+5. **Live Hot Reloading:** Editing Python node modules or static assets updates workflows cleanly without manual server restarts.
+6. **Rich Native `*View` Panels:** Built-in Studio renderers for `MarkdownView`, `HTMLView`, `TableView`, `DictView`, `ListView`, `JsonView`, `CsvView`, and `DataView`.
+7. **Portable JSON Flows & Headless CLI:** Save workflows as `.flow.json` files and execute them headlessly in automation or CI via `microoflow run` or `app.run_file(...)`.
 
 ## Installation
 
@@ -36,12 +27,13 @@ pip install microoflow
 
 ## Quickstart
 
-Define workflow steps as standard `pydantic.BaseModel` classes with `input*` / `output*` fields and a synchronous or `async` `execute(self)` method:
+Define workflow steps as `pydantic.BaseModel` classes and register them on `App`:
 
 ```python
 import urllib.request
 from pydantic import BaseModel
 from microoflow import App, HTMLView
+
 
 class UrlInput(BaseModel):
     """Provides a normalized URL."""
@@ -54,6 +46,7 @@ class UrlInput(BaseModel):
         if not url.startswith(("http://", "https://")):
             url = f"https://{url}"
         self.output_url = url
+
 
 class WebScraper(BaseModel):
     """Fetches raw HTML from a URL."""
@@ -77,28 +70,28 @@ class HtmlViewer(HTMLView, BaseModel):
 
 
 app = App(title="Web Scraper").register(
-    UrlInput, 
-    WebScraper, 
-    HtmlViewer
+    UrlInput,
+    WebScraper,
+    HtmlViewer,
 )
 
 if __name__ == "__main__":
     app.start()
 ```
 
-Launch the studio via Studio CLI 
-```python
+Launch Studio from the CLI:
+
+```bash
 microoflow serve main:app
 ```
 
-## Output
+## Studio Interface
 
 #### Light mode
-![Microoflow Studio](https://raw.githubusercontent.com/avisheksharmacoder/microoflow/main/images/microoflow-studio-light.png)
-
+![Microoflow Studio Light Mode](https://raw.githubusercontent.com/avisheksharmacoder/microoflow/main/images/microoflow-studio-light.png)
 
 #### Dark mode
-![Microoflow Studio](https://raw.githubusercontent.com/avisheksharmacoder/microoflow/main/images/microoflow-studio-dark.png)
+![Microoflow Studio Dark Mode](https://raw.githubusercontent.com/avisheksharmacoder/microoflow/main/images/microoflow-studio-dark.png)
 
 ## CLI
 
@@ -106,7 +99,7 @@ microoflow serve main:app
 # Start Studio with automatic Python & static hot reloading
 microoflow serve main:app
 
-# Custom host/port, headless browser opt-out, or disable reloader
+# Custom host/port, browser opt-out, or disable reloader
 microoflow serve main:app --host 0.0.0.0 --port 9000 --no-browser --no-reload
 
 # Execute a saved .flow.json workflow headlessly (exits 0 on pass, 1 on failure)
@@ -117,24 +110,29 @@ python -m microoflow serve main:app
 python -m microoflow --version
 ```
 
-## Other Features
+## Core Capabilities
 
-- **Pydantic Node Contract**: Every `input*` field becomes a left-side input port and every `output*` field becomes a right-side output port (up to 5 per side), supporting `int`, `float`, `str`, `bool`, `list`, `dict`, `Any`, `Optional[T]`, `Annotated[T, ...]`, `Field(default_factory=...)`, and both sync and `async def execute(self)`.
-- **Compile-Time & Runtime Type Safety**: Blocks cycles, self-loops, and incompatible wires (`int -> float` widening allowed; `bool -> int` and mismatched types blocked) before execution, and enforces strict `TypeAdapter` validation across connections.
-- **Zero-Bundler Visual Studio**: Searchable node palette (drag or double-click to spawn), smooth pan/zoom canvas with **Fit-to-View** framing, magnetic Bezier wiring (with right-click quick disconnect), mini-map, canvas edit lock, debounced `localStorage` draft auto-save across browser refreshes, and Dark/Light themes with Sans/Mono/Rounded font presets.
-- **Node Menu & Settings Modal**: Right-click any node — or click its header `⋯` button on trackpad/touch devices — to run its subgraph (`target_node_id`), open per-instance **Node Settings** (also accessible via double-click on a node card), or delete it.
-- **Native Output View Mixins (`*View`)**: Inherit alongside `pydantic.BaseModel` in either base-class order for rich inline cards and expandable modal viewers with pure-JS syntax highlighting:
-  - `MarkdownView` (`str`, `any`) — GFM Markdown renderer + highlighted source toggle
-  - `HTMLView` (`str`, `any`) — Sanitized `<iframe sandbox="">` preview + highlighted HTML/CSS/JS source toggle
-  - `CsvView` (`str`, `any`) — Line-numbered CSV view with delimiter/dimension summary
-  - `JsonView` (`str`, `dict`, `list`, `any`) — Formatted & syntax-highlighted JSON view
-  - `DictView` (`dict`, `any`) — Structured key/value tree + raw JSON toggle
-  - `ListView` (`list`, `any`) — Indexed sequence view + raw JSON toggle
+- **Pydantic Node Contract:** Every `input*` field becomes a left-side input port and every `output*` field becomes a right-side output port (up to 5 per side), supporting `int`, `float`, `str`, `bool`, `list`, `dict`, `Any`, `Optional[T]`, `Annotated[T, ...]`, `Field(default_factory=...)`, and both sync and `async def execute(self)`.
+- **Type-Checked DAGs:** Blocks cycles, self-loops, and incompatible wires before execution, and validates data across connections via cached Pydantic `TypeAdapter`s.
+- **Visual Studio Canvas:** Drag or double-click nodes from the searchable palette, frame graphs with **Fit-to-View**, disconnect wires via right-click/menu, lock edits, and switch Dark/Light themes or font presets.
+- **Node Menu & Settings Modal:** Right-click any node — or click its header `...` button on trackpad/touch devices — to run a subgraph (`target_node_id`), open per-instance **Node Settings** (also opened on double-click), or delete the node.
+- **Native Output View Mixins (`*View`):** Inherit alongside `pydantic.BaseModel` in either base-class order for inline previews and expandable modal viewers:
+  - `MarkdownView` (`str`, `any`) — GFM Markdown renderer with highlighted source toggle
+  - `HTMLView` (`str`, `any`) — Sanitized `<iframe sandbox="">` preview with highlighted HTML/CSS/JS source toggle
+  - `CsvView` (`str`, `any`) — Line-numbered CSV viewer with delimiter and dimension metadata
+  - `JsonView` (`str`, `dict`, `list`, `any`) — Formatted & syntax-highlighted JSON viewer
+  - `DictView` (`dict`, `any`) — Structured key/value tree with raw JSON toggle
+  - `ListView` (`list`, `any`) — Indexed sequence viewer with raw JSON toggle
   - `TableView` (`str`, `list`, `dict`, `any`) — Sticky-header table with modal search/sort and CSV/JSON raw toggle
-  - `DataView` (`str`, `int`, `float`, `bool`, `any`) — Native display for scalars, `None`, `tuple`, and arbitrary Python objects
-- **DAG Runtime, Execution Logs & Live SSE Telemetry**: Executes topologically with mutable input isolation across wires, downstream error skipping, cooperative cancellation (`POST /api/stop` / `runner.stop()`), per-node `stdout`/`stderr` capture, and `/api/inspect/{run_id}/{node_id}`. The Studio **Execution Logs** drawer adds an 80% full-screen maximize view, status filters (`All`/`Errors`/`Done`/`Skipped`), timestamps, click-to-**Locate** node centering, selectable/copyable entries, and an **Inspect** modal for viewing full non-`*View` outputs and streams.
-- **Headless Execution**: Run saved `.flow.json` graphs from Python via `app.run_file("workflow.flow.json")` or `app.runner.run_sync(payload)`.
+  - `DataView` (`str`, `int`, `float`, `bool`, `any`) — Native display for scalars, `None`, `tuple`, and custom Python objects
+- **DAG Runtime & Live SSE Telemetry:** Executes topologically with mutable input isolation across wires, downstream skipping on upstream errors, cooperative cancellation (`POST /api/stop` / `runner.stop()`), per-node `stdout`/`stderr` capture, and `/api/inspect/{run_id}/{node_id}`. The **Execution Logs** drawer adds an 80% full-screen maximize view, status filters (`All`/`Errors`/`Done`/`Skipped`), timestamps, click-to-**Locate** node centering, copyable entries, and an **Inspect** modal.
+- **Headless Execution:** Run saved `.flow.json` graphs directly from Python via `app.run_file("workflow.flow.json")` or `app.runner.run_sync(payload)`.
+
+## Documentation & Examples
+
+- **API Reference:** [docs/api-reference.md](https://github.com/avisheksharmacoder/microoflow/blob/main/docs/api-reference.md)
+- **Single-File Examples:** [docs/examples/](https://github.com/avisheksharmacoder/microoflow/tree/main/docs/examples) — includes 6 runnable apps covering `*View` showcases, async error isolation, SQLite reporting, headless CI execution, log triage, and AST code scanning.
 
 ## License
 
-MIT License — see `LICENSE` for details.
+MIT License — see [LICENSE](https://github.com/avisheksharmacoder/microoflow/blob/main/LICENSE) for details.
