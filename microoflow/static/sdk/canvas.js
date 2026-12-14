@@ -42,6 +42,7 @@ export class CanvasSDK {
     this.edgeEls = new Map(); // edgeId -> { group, hit, visible }
     this._socketEls = new Map(); // nodeId -> { inputs: Map, outputs: Map }
     this._nodeLayouts = new Map(); // nodeId -> { width, height, dirty, inputs: Map, outputs: Map }
+    this._nodeRefs = new Map(); // nodeId -> cached DOM element references
 
     this._dragNode = null;
     this._wireDrag = null;
@@ -51,6 +52,8 @@ export class CanvasSDK {
     this._edgeFlushRaf = null;
     this._pendingEdgeNodes = new Set();
     this._inBatch = false;
+    this._batchNodeFrag = null;
+    this._batchEdgeFrag = null;
     this._wireDeleteState = null; // { edgeId, worldX, worldY }
     this._wireDeleteBtn = createWireDeleteButtonElement({
       onDeleteClick: (e) => {
@@ -197,9 +200,12 @@ export class CanvasSDK {
 
     this.store.on("graph:batch:start", () => {
       this._inBatch = true;
+      this._batchNodeFrag = document.createDocumentFragment();
+      this._batchEdgeFrag = document.createDocumentFragment();
     });
 
     this.store.on("graph:batch:end", () => {
+      this._flushBatchFragments();
       this._inBatch = false;
       this._pendingEdgeNodes.clear();
       if (this._edgeFlushRaf) {
@@ -240,9 +246,32 @@ export class CanvasSDK {
       this.edgeEls.clear();
       this._socketEls.clear();
       this._nodeLayouts.clear();
+      this._nodeRefs.clear();
+      if (this._inBatch) {
+        this._batchNodeFrag = document.createDocumentFragment();
+        this._batchEdgeFrag = document.createDocumentFragment();
+      } else {
+        this._batchNodeFrag = null;
+        this._batchEdgeFrag = null;
+      }
     });
 
     this.store.on("graph:sync", () => this._syncGraphDOM());
+  }
+
+  _flushBatchFragments() {
+    if (this._batchNodeFrag) {
+      if (this._batchNodeFrag.hasChildNodes()) {
+        this.nodeLayerEl.appendChild(this._batchNodeFrag);
+      }
+      this._batchNodeFrag = null;
+    }
+    if (this._batchEdgeFrag) {
+      if (this._batchEdgeFrag.hasChildNodes()) {
+        this.wireEdgesEl.appendChild(this._batchEdgeFrag);
+      }
+      this._batchEdgeFrag = null;
+    }
   }
 
   _syncGraphDOM() {
@@ -262,14 +291,21 @@ export class CanvasSDK {
     this.edgeEls.clear();
     this._socketEls.clear();
     this._nodeLayouts.clear();
+    this._nodeRefs.clear();
+    this._batchNodeFrag = null;
+    this._batchEdgeFrag = null;
 
+    const nodeFrag = document.createDocumentFragment();
+    const edgeFrag = document.createDocumentFragment();
     for (const node of this.store.nodes.values()) {
-      this._mountNode(node);
+      this._mountNode(node, nodeFrag);
     }
     for (const edge of this.store.edges.values()) {
       this._setPortWiredState(edge.target, edge.target_port, true);
-      this._mountEdge(edge, { skipPath: true });
+      this._mountEdge(edge, { skipPath: true, targetParent: edgeFrag });
     }
+    if (nodeFrag.hasChildNodes()) this.nodeLayerEl.appendChild(nodeFrag);
+    if (edgeFrag.hasChildNodes()) this.wireEdgesEl.appendChild(edgeFrag);
     this._syncSelection(this.store.selected);
     this._batchUpdateAllEdges();
   }
@@ -289,6 +325,21 @@ export class CanvasSDK {
     window.addEventListener("pointerup", (e) => {
       if (this._dragNode) this._onNodeDragEnd();
       if (this._wireDrag) this._onWireDragEnd(e);
+    });
+
+    window.addEventListener("pointercancel", (e) => {
+      if (this._dragNode) this._onNodeDragEnd();
+      if (this._wireDrag) this._onWireDragEnd(e);
+    });
+
+    window.addEventListener("blur", () => {
+      if (this._dragNode) this._onNodeDragEnd();
+      if (this._wireDrag) {
+        this._onWireDragEnd({
+          clientX: this._wireDrag.clientX,
+          clientY: this._wireDrag.clientY,
+        });
+      }
     });
 
     window.addEventListener("pointerdown", (e) => {
@@ -330,12 +381,24 @@ export class CanvasSDK {
 
   /* ---------------- Node Rendering & Drag ---------------- */
 
-  _mountNode(node) {
+  _mountNode(node, targetParent = null) {
     const schema = this.store.getSchema(node.type);
     if (!schema) return;
 
     const socketMap = { inputs: new Map(), outputs: new Map() };
+    const refs = {
+      metaEl: null,
+      errorStripEl: null,
+      outputEl: null,
+      outputToggleBtn: null,
+      outputBadgeEl: null,
+      outputSummaryEl: null,
+      outputScrollEl: null,
+      inputRows: new Map(),
+      inputControls: new Map(),
+    };
     this._socketEls.set(node.id, socketMap);
+    this._nodeRefs.set(node.id, refs);
     this._nodeLayouts.set(node.id, {
       width: 256,
       height: 140,
@@ -347,6 +410,7 @@ export class CanvasSDK {
     const el = buildNodeCardElement(node, schema, {
       store: this.store,
       socketMap,
+      refs,
       onNotify: this.onNotify,
       onOpenOutputViewer: this.onOpenOutputViewer,
       onOpenNodeSettings: this.onOpenNodeSettings,
@@ -356,6 +420,7 @@ export class CanvasSDK {
       onStartNodeDrag: (targetNode, e) => {
         this.viewport.invalidateStageRect();
         const worldStart = this.viewport.clientToWorld(e.clientX, e.clientY);
+        this.nodeEls.get(targetNode.id)?.classList.add("dragging");
         this._dragNode = {
           id: targetNode.id,
           offsetX: worldStart.x - targetNode.x,
@@ -366,7 +431,8 @@ export class CanvasSDK {
       },
     });
 
-    this.nodeLayerEl.appendChild(el);
+    const container = targetParent || (this._inBatch && this._batchNodeFrag) || this.nodeLayerEl;
+    container.appendChild(el);
     this.nodeEls.set(node.id, el);
     if (node.viewData) {
       this._syncNodeView(node);
@@ -379,6 +445,7 @@ export class CanvasSDK {
     this.nodeEls.delete(nodeId);
     this._socketEls.delete(nodeId);
     this._nodeLayouts.delete(nodeId);
+    this._nodeRefs.delete(nodeId);
     this._pendingEdgeNodes.delete(nodeId);
   }
 
@@ -405,9 +472,13 @@ export class CanvasSDK {
   }
 
   _onNodeDragEnd() {
+    const dragId = this._dragNode?.id;
     if (this._nodeDragRaf) {
       cancelAnimationFrame(this._nodeDragRaf);
       this._applyNodeDragFrame();
+    }
+    if (dragId) {
+      this.nodeEls.get(dragId)?.classList.remove("dragging");
     }
     this._dragNode = null;
   }
@@ -415,7 +486,7 @@ export class CanvasSDK {
   _syncNodeStatus(node) {
     const el = this.nodeEls.get(node.id);
     if (!el) return;
-    if (syncNodeStatusDom(el, node)) {
+    if (syncNodeStatusDom(el, node, this._nodeRefs.get(node.id) || null)) {
       this._invalidateNodeLayout(node.id);
       this._scheduleEdgeRefresh(node.id);
     }
@@ -424,7 +495,7 @@ export class CanvasSDK {
   _syncNodeView(node) {
     const el = this.nodeEls.get(node.id);
     if (!el) return;
-    if (syncNodeViewDom(el, node)) {
+    if (syncNodeViewDom(el, node, this._nodeRefs.get(node.id) || null)) {
       this._invalidateNodeLayout(node.id);
       this._scheduleEdgeRefresh(node.id);
     }
@@ -434,13 +505,12 @@ export class CanvasSDK {
     const el = this.nodeEls.get(node.id);
     const schema = this.store.getSchema(node.type);
     if (!el || !schema) return;
-    syncNodeInputsDom(el, node, schema);
+    syncNodeInputsDom(el, node, schema, this._nodeRefs.get(node.id) || null);
   }
 
   _setPortWiredState(nodeId, portName, isWired) {
-    const el = this.nodeEls.get(nodeId);
-    if (!el) return;
-    const row = el.querySelector(`.mf-port-row.in[data-port-name="${CSS.escape(portName)}"]`);
+    const row = this._nodeRefs.get(nodeId)?.inputRows.get(portName)
+      || this.nodeEls.get(nodeId)?.querySelector(`.mf-port-row.in[data-port-name="${CSS.escape(portName)}"]`);
     if (row) {
       row.classList.toggle("wired", isWired);
       this._invalidateNodeLayout(nodeId);
@@ -464,7 +534,7 @@ export class CanvasSDK {
     return (direction === "input" ? entry.inputs : entry.outputs).get(portName) || null;
   }
 
-  _mountEdge(edge, { skipPath = false } = {}) {
+  _mountEdge(edge, { skipPath = false, targetParent = null } = {}) {
     const edgeEntry = createEdgeSvgGroup(edge, {
       onPointerDownSelect: (e) => {
         if (e.button !== 0 && e.button !== 2) return;
@@ -486,7 +556,8 @@ export class CanvasSDK {
       },
     });
 
-    this.wireEdgesEl.appendChild(edgeEntry.group);
+    const container = targetParent || (this._inBatch && this._batchEdgeFrag) || this.wireEdgesEl;
+    container.appendChild(edgeEntry.group);
     this.edgeEls.set(edge.id, edgeEntry);
     if (!this._inBatch && !skipPath) {
       this._updateEdgePath(edge);
@@ -549,7 +620,12 @@ export class CanvasSDK {
   }
 
   _batchUpdateAllEdges() {
-    for (const nodeId of this.nodeEls.keys()) {
+    const touchedNodes = new Set();
+    for (const edge of this.store.edges.values()) {
+      touchedNodes.add(edge.source);
+      touchedNodes.add(edge.target);
+    }
+    for (const nodeId of touchedNodes) {
       this._ensureNodeLayout(nodeId);
     }
     for (const edge of this.store.edges.values()) {

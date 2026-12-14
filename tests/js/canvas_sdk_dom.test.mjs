@@ -5,6 +5,7 @@ import { createEvent, createStudioEnvironment, parseSvgBezierEndpoints } from ".
 import { GraphStore } from "../../microoflow/static/sdk/store.js";
 import { ViewportController } from "../../microoflow/static/sdk/viewport.js";
 import { CanvasSDK } from "../../microoflow/static/sdk/canvas.js";
+import { syncNodeInputsDom, syncNodeStatusDom, syncNodeViewDom } from "../../microoflow/static/sdk/canvas_node_view.js";
 import { MiniMap } from "../../microoflow/static/sdk/minimap.js";
 import { NodeMenu, NodeSettingsDialog } from "../../microoflow/static/sdk/node_menu.js";
 
@@ -967,6 +968,181 @@ test("CanvasSDK & NodeMenu: header menu trigger button opens, toggles, switches 
     n1Trigger.click();
     assert.equal(nodeMenu.el.classList.contains("hidden"), false);
     assert.equal(nodeMenu._btnDelete.disabled, true);
+  } finally {
+    ctx.env.dispose();
+  }
+});
+
+test("CanvasSDK bulk load uses DocumentFragment, skips measuring unwired nodes, and recovers on invalid JSON", () => {
+  const ctx = setupStudio();
+  try {
+    const { env, store, canvasSDK } = ctx;
+    const nodes = [];
+    const edges = [];
+    for (let i = 1; i <= 15; i++) {
+      nodes.push({ id: `n${i}`, type: "DualIn", x: i * 80, y: 100, values: {} });
+    }
+    for (let i = 1; i <= 9; i++) {
+      edges.push({
+        id: `e${i}`,
+        source: `n${i}`,
+        source_port: "output_out",
+        target: `n${i + 1}`,
+        target_port: "input_a",
+      });
+    }
+
+    env.metrics.reset();
+    store.loadJSON({ version: 1, nodes, edges });
+    assert.equal(env.metrics.nodeLayerAppends, 1);
+    assert.equal(env.metrics.wireEdgesAppends, 1);
+    assert.equal(env.metrics.fragmentFlushCalls, 2);
+    // Only wired nodes (n1..n10) are measured during edge flush; n11..n15 stay lazy until MiniMap/getNodeBounds
+    // DualIn triggers 7 mock measureNodeMetrics calls per node during _measureNodeLayout -> 70 (vs 105 for all 15)
+    assert.equal(env.metrics.measureNodeMetricsCalls, 70);
+    assert.equal(canvasSDK._nodeLayouts.get("n1").dirty, false);
+    assert.equal(canvasSDK._nodeLayouts.get("n15").dirty, true);
+
+    env.flushAllRaf();
+    assert.equal(canvasSDK._nodeLayouts.get("n15").dirty, false);
+
+    // Invalid loadJSON mid-batch resets _inBatch & fragment state cleanly via finally
+    assert.throws(() =>
+      store.loadJSON({
+        version: 1,
+        nodes: [
+          { id: "n1", type: "DualIn", x: 0, y: 0, values: {} },
+          { id: "n2", type: "UnregisteredType", x: 100, y: 0, values: {} },
+        ],
+        edges: [],
+      })
+    );
+    assert.equal(canvasSDK._inBatch, false);
+    assert.equal(canvasSDK._batchNodeFrag, null);
+    assert.equal(canvasSDK._batchEdgeFrag, null);
+
+    // Subsequent addNode mounts normally into nodeLayerEl
+    const added = store.addNode("Source", 20, 40);
+    assert.ok(canvasSDK.nodeEls.has(added.id));
+    assert.equal(canvasSDK.nodeEls.get(added.id).parentNode, env.nodeLayerEl);
+
+    // syncSchemas (_syncGraphDOM) also flushes via DocumentFragment (nodeLayer + wireEdges)
+    env.metrics.reset();
+    store.syncSchemas(TEST_SCHEMAS);
+    assert.equal(env.metrics.nodeLayerAppends, 1);
+    assert.equal(env.metrics.wireEdgesAppends, 1);
+    assert.equal(env.metrics.fragmentFlushCalls, 2);
+  } finally {
+    ctx.env.dispose();
+  }
+});
+
+test("CanvasSDK cached node refs eliminate querySelector in reactive updates and manage .dragging + pointercancel", () => {
+  const ctx = setupStudio();
+  try {
+    const { env, store, canvasSDK } = ctx;
+    const n1 = store.addNode("Source", 60, 120);
+    const n2 = store.addNode("DualIn", 380, 120);
+    env.flushAllRaf();
+
+    env.metrics.reset();
+    const res = store.addEdge(n1.id, "output_text", n2.id, "input_a");
+    assert.equal(res.ok, true);
+    store.setNodeStatus(n1.id, "running");
+    store.setNodeStatus(n1.id, "error", { durationMs: 2.1, error: "bad input" });
+    store.setNodeStatus(n1.id, "done", { durationMs: 4.2 });
+    store.setNodeViewData(n1.id, {
+      kind: "data",
+      port: "input_text",
+      payload: { python_type: "str", length: 5, data: "hello", truncated: false },
+    });
+    store.setNodeViewRaw(n1.id, true);
+    store.updateNodeValues(n1.id, { input_text: "changed", input_flag: false });
+    store.removeEdge(res.edge.id);
+    env.flushAllRaf();
+
+    assert.equal(
+      env.metrics.querySelectorCalls,
+      0,
+      `Expected 0 querySelector calls using cached node refs, got ${env.metrics.querySelectorCalls}`
+    );
+
+    // Direct helper calls with refs=null still work via fallback
+    const n1El = canvasSDK.nodeEls.get(n1.id);
+    n1.error = "fallback error";
+    assert.equal(syncNodeStatusDom(n1El, n1), true);
+    assert.equal(n1El.querySelector(".mf-node-error-strip").textContent, "fallback error");
+    n1.values.input_text = "direct-sync";
+    syncNodeInputsDom(n1El, n1, store.getSchema(n1.type));
+    assert.equal(n1El.querySelector('.mf-port-row[data-port-name="input_text"] input').value, "direct-sync");
+    n1.viewRaw = false;
+    assert.equal(syncNodeViewDom(n1El, n1), true);
+
+    // .dragging class added on pointerdown and removed on pointerup & pointercancel
+    const header = n1El.querySelector(".mf-node-header");
+    header.dispatchEvent(createEvent("pointerdown", { button: 0, clientX: 350, clientY: 135, target: header }));
+    assert.equal(n1El.classList.contains("dragging"), true);
+    env.window.dispatchEvent(createEvent("pointermove", { clientX: 390, clientY: 155 }));
+    env.window.dispatchEvent(createEvent("pointercancel", { button: 0 }));
+    assert.equal(n1El.classList.contains("dragging"), false);
+    assert.equal(n1.x, 100);
+    assert.equal(n1.y, 140);
+
+    // Wire drag cleans up cleanly on pointercancel
+    const outSock = getLiveSocketScreenCenter(env, canvasSDK, n1.id, "output_text", "output");
+    outSock.el.dispatchEvent(createEvent("pointerdown", { button: 0, clientX: outSock.x, clientY: outSock.y, target: outSock.el }));
+    assert.ok(canvasSDK._wireDrag);
+    env.window.dispatchEvent(createEvent("pointercancel", { clientX: outSock.x + 50, clientY: outSock.y }));
+    assert.equal(canvasSDK._wireDrag, null);
+    assert.equal(env.wirePreviewEl.classList.contains("hidden"), true);
+  } finally {
+    ctx.env.dispose();
+  }
+});
+
+test("ViewportController coalesces pan frames, flushes flick-pans, skips backgroundSize on pan, and updates wheel synchronously", () => {
+  const ctx = setupStudio();
+  try {
+    const { env, viewport } = ctx;
+    env.metrics.reset();
+
+    // 10 rapid pan moves before rAF flush schedule only 1 rAF with 0 cancelAnimationFrame churn and 0 backgroundSize writes
+    env.stageEl.dispatchEvent(createEvent("pointerdown", { button: 0, clientX: 400, clientY: 300, target: env.stageEl }));
+    for (let i = 1; i <= 10; i++) {
+      env.stageEl.dispatchEvent(createEvent("pointermove", { clientX: 400 + i * 7, clientY: 300 + i * 4, target: env.stageEl }));
+    }
+    assert.equal(env.metrics.rafScheduleCalls, 1);
+    assert.equal(env.metrics.rafCancelCalls, 0);
+    env.flushAllRaf();
+    assert.equal(viewport.x, 70);
+    assert.equal(viewport.y, 40);
+    assert.equal(env.metrics.backgroundSizeWrites, 0);
+
+    // Fast flick-pan: pointermove immediately followed by pointerup WITHOUT flushAllRaf flushes synchronously
+    env.stageEl.dispatchEvent(createEvent("pointermove", { clientX: 520, clientY: 360, target: env.stageEl }));
+    env.stageEl.dispatchEvent(createEvent("pointerup", { button: 0, target: env.stageEl }));
+    assert.equal(viewport.x, 120);
+    assert.equal(viewport.y, 60);
+    assert.equal(viewport._raf, null);
+    env.flushAllRaf();
+
+    // Programmatic centerOn cancels any pending pan rAF so stale frame cannot overwrite
+    env.stageEl.dispatchEvent(createEvent("pointerdown", { button: 0, clientX: 400, clientY: 300, target: env.stageEl }));
+    env.stageEl.dispatchEvent(createEvent("pointermove", { clientX: 900, clientY: 700, target: env.stageEl }));
+    const cancelsBefore = env.metrics.rafCancelCalls;
+    viewport.centerOn(100, 100);
+    assert.ok(env.metrics.rafCancelCalls > cancelsBefore);
+    env.flushAllRaf();
+    const centered = viewport.clientToWorld(264 + 1016 / 2, 400);
+    assert.ok(Math.abs(centered.x - 100) < 1e-6);
+    assert.ok(Math.abs(centered.y - 100) < 1e-6);
+    env.stageEl.dispatchEvent(createEvent("pointerup", { button: 0, target: env.stageEl }));
+
+    // Wheel zoom updates transform & backgroundSize synchronously
+    const bgBefore = env.metrics.backgroundSizeWrites;
+    env.stageEl.dispatchEvent(createEvent("wheel", { clientX: 500, clientY: 350, deltaY: -120, target: env.stageEl }));
+    assert.ok(viewport.scale > 1);
+    assert.equal(env.metrics.backgroundSizeWrites, bgBefore + 1);
   } finally {
     ctx.env.dispose();
   }

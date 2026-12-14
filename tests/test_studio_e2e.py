@@ -441,14 +441,37 @@ class TestStudioDragDropE2E:
                 )
                 page.wait_for_timeout(100)
 
+                # Verify CSS containment & scoped will-change at rest vs during active node drag
+                resting_styles = page.evaluate(
+                    """() => {
+                      const s1 = getComputedStyle(document.querySelector('.mf-node[data-node-id="n1"]'));
+                      const s2 = getComputedStyle(document.querySelector('.mf-node[data-node-id="n2"]'));
+                      return {
+                        c1: s1.contain,
+                        w1: s1.willChange,
+                        c2: s2.contain,
+                        w2: s2.willChange,
+                      };
+                    }"""
+                )
+                assert resting_styles["c1"] == "layout style"
+                assert resting_styles["w1"] == "auto"
+                assert resting_styles["c2"] == "layout style"
+                assert resting_styles["w2"] == "auto"
+
                 # Install steady-state DOM telemetry + rAF duration spy inside Chrome page
                 page.evaluate(
                     """() => {
-                      window.__mfPerf = { rect: 0, qsa: 0, style: 0, rafMaxMs: 0 };
+                      window.__mfPerf = { rect: 0, qs: 0, qsa: 0, style: 0, rafMaxMs: 0 };
                       const origRect = Element.prototype.getBoundingClientRect;
                       Element.prototype.getBoundingClientRect = function() {
                         window.__mfPerf.rect++;
                         return origRect.apply(this, arguments);
+                      };
+                      const origQs = Element.prototype.querySelector;
+                      Element.prototype.querySelector = function() {
+                        window.__mfPerf.qs++;
+                        return origQs.apply(this, arguments);
                       };
                       const origQsa = Element.prototype.querySelectorAll;
                       Element.prototype.querySelectorAll = function() {
@@ -479,13 +502,19 @@ class TestStudioDragDropE2E:
                 assert hdr is not None
                 page.mouse.move(hdr["x"] + hdr["width"] / 2, hdr["y"] + hdr["height"] / 2)
                 page.mouse.down()
-                page.evaluate("() => { window.__mfPerf = { rect: 0, qsa: 0, style: 0, rafMaxMs: 0 }; }")
+                assert page.locator('.mf-node[data-node-id="n1"]').evaluate(
+                    "el => el.classList.contains('dragging')"
+                )
+                page.evaluate("() => { window.__mfPerf = { rect: 0, qs: 0, qsa: 0, style: 0, rafMaxMs: 0 }; }")
                 page.mouse.move(hdr["x"] + 160, hdr["y"] + 90, steps=20)
                 page.wait_for_timeout(40)
                 drag_counts = page.evaluate("() => window.__mfPerf")
                 page.mouse.up()
                 page.wait_for_timeout(40)
-                assert drag_counts["rect"] == 0 and drag_counts["qsa"] == 0 and drag_counts["style"] == 0, drag_counts
+                assert not page.locator('.mf-node[data-node-id="n1"]').evaluate(
+                    "el => el.classList.contains('dragging')"
+                )
+                assert drag_counts["rect"] == 0 and drag_counts["qs"] == 0 and drag_counts["qsa"] == 0 and drag_counts["style"] == 0, drag_counts
                 assert drag_counts["rafMaxMs"] < 8.0, f"Slow node drag rAF: {drag_counts}"
 
                 # 2. Wire drag over 20 frames on visible node n2 output socket
@@ -495,25 +524,25 @@ class TestStudioDragDropE2E:
                 assert sb is not None
                 page.mouse.move(sb["x"] + sb["width"] / 2, sb["y"] + sb["height"] / 2)
                 page.mouse.down()
-                page.evaluate("() => { window.__mfPerf = { rect: 0, qsa: 0, style: 0, rafMaxMs: 0 }; }")
+                page.evaluate("() => { window.__mfPerf = { rect: 0, qs: 0, qsa: 0, style: 0, rafMaxMs: 0 }; }")
                 page.mouse.move(sb["x"] + 100, sb["y"] + 50, steps=20)
                 page.wait_for_timeout(40)
                 wire_counts = page.evaluate("() => window.__mfPerf")
                 page.mouse.up()
                 page.wait_for_timeout(40)
-                assert wire_counts["rect"] == 0 and wire_counts["qsa"] == 0 and wire_counts["style"] == 0, wire_counts
+                assert wire_counts["rect"] == 0 and wire_counts["qs"] == 0 and wire_counts["qsa"] == 0 and wire_counts["style"] == 0, wire_counts
                 assert wire_counts["rafMaxMs"] < 8.0, f"Slow wire drag rAF: {wire_counts}"
 
                 # 3. Background canvas pan over 20 frames (empty gap at x=554, y=410)
                 page.mouse.move(554, 410)
                 page.mouse.down()
-                page.evaluate("() => { window.__mfPerf = { rect: 0, qsa: 0, style: 0, rafMaxMs: 0 }; }")
+                page.evaluate("() => { window.__mfPerf = { rect: 0, qs: 0, qsa: 0, style: 0, rafMaxMs: 0 }; }")
                 page.mouse.move(714, 510, steps=20)
                 page.wait_for_timeout(40)
                 pan_counts = page.evaluate("() => window.__mfPerf")
                 page.mouse.up()
                 page.wait_for_timeout(40)
-                assert pan_counts["rect"] == 0 and pan_counts["qsa"] == 0 and pan_counts["style"] == 0, pan_counts
+                assert pan_counts["rect"] == 0 and pan_counts["qs"] == 0 and pan_counts["qsa"] == 0 and pan_counts["style"] == 0, pan_counts
                 assert pan_counts["rafMaxMs"] < 8.0, f"Slow pan rAF: {pan_counts}"
 
                 _assert_all_edges_aligned(page, tolerance_px=2.5)

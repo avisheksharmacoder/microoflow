@@ -148,10 +148,6 @@ const logsPanel = new LogsPanel({
 
 function loadGraphAndRefresh(payload) {
   store.loadJSON(payload);
-  requestAnimationFrame(() => {
-    canvasSDK.refreshAllEdges();
-    minimap.scheduleDraw();
-  });
 }
 
 const workflowsPanel = new WorkflowsPanel({
@@ -190,7 +186,11 @@ function loadSettings() {
   }
 }
 
+let currentAppliedFont = null;
+
 function applySettings({ theme = "dark", font = "sans" }) {
+  const fontChanged = currentAppliedFont !== null && font !== currentAppliedFont;
+  currentAppliedFont = font;
   document.documentElement.dataset.theme = theme;
   document.documentElement.dataset.font = font;
   el.fontSelect.value = font;
@@ -202,7 +202,9 @@ function applySettings({ theme = "dark", font = "sans" }) {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify({ theme, font }));
   minimap.invalidateTheme();
   minimap.scheduleDraw();
-  requestAnimationFrame(() => canvasSDK.refreshAllEdges());
+  if (fontChanged && store.nodes.size > 0) {
+    requestAnimationFrame(() => canvasSDK.refreshAllEdges());
+  }
 }
 
 applySettings({ theme: "dark", font: "sans", ...loadSettings() });
@@ -432,10 +434,6 @@ function restoreHotState() {
     if (sanitized) {
       applySavedState(sanitized, { store, viewport, workflowsPanel });
       draftPersistence.flush();
-      requestAnimationFrame(() => {
-        canvasSDK.refreshAllEdges();
-        minimap.scheduleDraw();
-      });
       return true;
     }
   } catch {
@@ -475,14 +473,10 @@ async function boot() {
     await workflowsPanel.refresh();
     if (restoreHotState()) {
       showToast("UI reloaded");
-    } else if (draftPersistence.restore()) {
-      requestAnimationFrame(() => {
-        canvasSDK.refreshAllEdges();
-        minimap.scheduleDraw();
-      });
+    } else if (!draftPersistence.restore()) {
+      minimap.scheduleDraw();
     }
     syncClient.connect();
-    minimap.scheduleDraw();
   } catch (err) {
     showToast(`Failed to connect to Microoflow runtime: ${err.message}`, "error");
   }

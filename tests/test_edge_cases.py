@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import queue
 import sys
 import threading
 import time
@@ -492,3 +493,278 @@ class TestCooperativeCancellation:
         finally:
             release.set()
             t.join(timeout=2.0)
+
+
+class TestConcurrentDagAndSharedAsyncLoop:
+    def test_independent_sync_and_async_branches_execute_concurrently_with_isolated_streams(
+        self,
+    ) -> None:
+        sync_barrier = threading.Barrier(2, timeout=3.0)
+        loop_ids: list[int] = []
+        loop_lock = threading.Lock()
+
+        class SyncBranch(BaseModel):
+            input_tag: str
+            output_res: str
+
+            def execute(self) -> None:
+                print(f"sync-out-{self.input_tag}")
+                print(f"sync-err-{self.input_tag}", file=sys.stderr)
+                sync_barrier.wait()
+                self.output_res = self.input_tag.upper()
+
+        class AsyncBranch(BaseModel):
+            input_tag: str
+            output_res: str
+
+            async def execute(self) -> None:
+                with loop_lock:
+                    loop_ids.append(id(asyncio.get_running_loop()))
+                print(f"async-out-{self.input_tag}")
+                await asyncio.sleep(0.02)
+                print(f"async-err-{self.input_tag}", file=sys.stderr)
+                self.output_res = self.input_tag.lower()
+
+        app = App(max_workers=4).register(SyncBranch, AsyncBranch)
+        ctx = app.runner.run_sync(
+            {
+                "nodes": [
+                    {"id": "s1", "type": "SyncBranch", "values": {"input_tag": "left"}},
+                    {"id": "s2", "type": "SyncBranch", "values": {"input_tag": "right"}},
+                    {"id": "a1", "type": "AsyncBranch", "values": {"input_tag": "ONE"}},
+                    {"id": "a2", "type": "AsyncBranch", "values": {"input_tag": "TWO"}},
+                ],
+                "edges": [],
+            }
+        )
+        assert ctx.status == "completed"
+        assert ctx.passed == 4
+        assert ctx.outputs[("s1", "output_res")] == "LEFT"
+        assert ctx.outputs[("s2", "output_res")] == "RIGHT"
+        assert ctx.outputs[("a1", "output_res")] == "one"
+        assert ctx.outputs[("a2", "output_res")] == "two"
+
+        # Single shared per-run event loop reused across all async nodes
+        assert len(set(loop_ids)) == 1
+
+        # Zero stdout/stderr cross-contamination across parallel nodes
+        assert ctx.records["s1"].stdout.strip() == "sync-out-left"
+        assert ctx.records["s2"].stdout.strip() == "sync-out-right"
+        assert ctx.records["a1"].stdout.strip() == "async-out-ONE"
+        assert ctx.records["a2"].stdout.strip() == "async-out-TWO"
+        assert ctx.records["s1"].stderr.strip() == "sync-err-left"
+        assert ctx.records["a2"].stderr.strip() == "async-err-TWO"
+
+    def test_diamond_partial_failure_emits_single_skip_and_multi_wire_same_pair_runs_once(
+        self,
+    ) -> None:
+        counts = {"merge": 0}
+
+        class RootNode(BaseModel):
+            output_a: int
+            output_b: int
+
+            def execute(self) -> None:
+                self.output_a = 10
+                self.output_b = 20
+
+        class MultiPairConsumer(BaseModel):
+            input_x: int
+            input_y: int
+            output_sum: int
+
+            def execute(self) -> None:
+                counts["merge"] += 1
+                self.output_sum = self.input_x + self.input_y
+
+        class FailBranch(BaseModel):
+            input_v: int
+            output_v: int
+
+            def execute(self) -> None:
+                raise RuntimeError("branch boom")
+
+        class OkBranch(BaseModel):
+            input_v: int
+            output_v: int
+
+            def execute(self) -> None:
+                time.sleep(0.03)
+                self.output_v = self.input_v + 1
+
+        app = App(max_workers=4).register(RootNode, MultiPairConsumer, FailBranch, OkBranch)
+
+        # Multi-wire same pair (root -> multi) runs once
+        multi_ctx = app.runner.run_sync(
+            {
+                "nodes": [
+                    {"id": "r", "type": "RootNode", "values": {}},
+                    {"id": "m", "type": "MultiPairConsumer", "values": {}},
+                ],
+                "edges": [
+                    {"id": "e1", "source": "r", "source_port": "output_a", "target": "m", "target_port": "input_x"},
+                    {"id": "e2", "source": "r", "source_port": "output_b", "target": "m", "target_port": "input_y"},
+                ],
+            }
+        )
+        assert multi_ctx.status == "completed"
+        assert counts["merge"] == 1
+        assert multi_ctx.outputs[("m", "output_sum")] == 30
+
+        # Diamond partial failure: b_fail fails while b_ok succeeds; join d must emit node_skipped ONCE
+        sub = app.bus.subscribe()
+        try:
+            diamond_ctx = app.runner.run_sync(
+                {
+                    "nodes": [
+                        {"id": "root", "type": "RootNode", "values": {}},
+                        {"id": "b_fail", "type": "FailBranch", "values": {}},
+                        {"id": "b_ok", "type": "OkBranch", "values": {}},
+                        {"id": "join", "type": "MultiPairConsumer", "values": {}},
+                        {"id": "outside", "type": "RootNode", "values": {}},
+                    ],
+                    "edges": [
+                        {"id": "e1", "source": "root", "source_port": "output_a", "target": "b_fail", "target_port": "input_v"},
+                        {"id": "e2", "source": "root", "source_port": "output_b", "target": "b_ok", "target_port": "input_v"},
+                        {"id": "e3", "source": "b_fail", "source_port": "output_v", "target": "join", "target_port": "input_x"},
+                        {"id": "e4", "source": "b_ok", "source_port": "output_v", "target": "join", "target_port": "input_y"},
+                    ],
+                    "target_node_id": "join",
+                }
+            )
+        finally:
+            app.bus.unsubscribe(sub)
+
+        assert diamond_ctx.status == "failed"
+        assert diamond_ctx.passed == 2  # root + b_ok
+        assert diamond_ctx.failed == 1  # b_fail
+        assert diamond_ctx.records["join"].status == "skipped"
+        assert "outside" not in diamond_ctx.records
+
+        events: list[dict[str, Any]] = []
+        while not sub.empty():
+            events.append(json.loads(sub.get_nowait()[len("data: ") :].strip()))
+        skipped_events = [e for e in events if e["event"] == "node_skipped"]
+        assert [e["node_id"] for e in skipped_events] == ["join"]
+
+    def test_parallel_cancellation_and_invalid_max_workers(self) -> None:
+        with pytest.raises(ValueError, match="positive integer"):
+            App(max_workers=0)
+        with pytest.raises(ValueError, match="positive integer"):
+            App(max_workers=True)  # type: ignore[arg-type]
+
+        both_entered = threading.Barrier(2, timeout=3.0)
+        release = threading.Event()
+
+        class WaitBranch(BaseModel):
+            output_v: int
+
+            def execute(self) -> None:
+                both_entered.wait()
+                assert release.wait(timeout=4.0)
+                self.output_v = 1
+
+        class DownMerge(BaseModel):
+            input_a: int
+            input_b: int
+            output_v: int
+
+            def execute(self) -> None:
+                self.output_v = self.input_a + self.input_b
+
+        app = App(max_workers=2).register(WaitBranch, DownMerge)
+        with pytest.raises(GraphError, match="positive integer"):
+            app.runner.run_sync({"nodes": [], "edges": [], "max_workers": 0})
+
+        sub = app.bus.subscribe()
+        try:
+            payload = {
+                "nodes": [
+                    {"id": "w1", "type": "WaitBranch", "values": {}},
+                    {"id": "w2", "type": "WaitBranch", "values": {}},
+                    {"id": "down", "type": "DownMerge", "values": {}},
+                ],
+                "edges": [
+                    {"id": "e1", "source": "w1", "source_port": "output_v", "target": "down", "target_port": "input_a"},
+                    {"id": "e2", "source": "w2", "source_port": "output_v", "target": "down", "target_port": "input_b"},
+                ],
+            }
+            run_id = app.runner.start_run(payload)
+            # Ensure both in-flight workers entered before stopping
+            deadline = time.monotonic() + 3.0
+            while both_entered.n_waiting > 0 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            time.sleep(0.05)
+            assert app.runner.stop() is True
+            release.set()
+
+            finished = None
+            while time.monotonic() < time.monotonic() + 4.0:
+                raw = sub.get(timeout=2.0)
+                evt = json.loads(raw[len("data: ") :].strip())
+                if evt["event"] == "run_finished":
+                    finished = evt
+                    break
+            assert finished is not None
+            assert finished["run_id"] == run_id
+            assert finished["status"] == "cancelled"
+            assert finished["passed"] == 2
+            assert app.runner.inspect_node(run_id, "down") is None
+            assert app.runner.is_running() is False
+
+            # Immediate re-run after run_finished succeeds
+            release.set()
+            ctx2 = app.runner.run_sync({"nodes": [], "edges": []}, max_workers=1)
+            assert ctx2.status == "completed"
+        finally:
+            release.set()
+            app.bus.unsubscribe(sub)
+
+    def test_parallel_async_fanout_spawns_single_event_loop_thread_and_shuts_down_fast(
+        self,
+    ) -> None:
+        loop_ids: list[int] = []
+        loop_lock = threading.Lock()
+
+        class Seed(BaseModel):
+            output_x: int
+
+            def execute(self) -> None:
+                self.output_x = 1
+
+        class AsyncLeaf(BaseModel):
+            input_x: int
+            output_y: int
+
+            async def execute(self) -> None:
+                with loop_lock:
+                    loop_ids.append(id(asyncio.get_running_loop()))
+                await asyncio.sleep(0.02)
+                self.output_y = self.input_x + 1
+
+        app = App(max_workers=8).register(Seed, AsyncLeaf)
+        payload = {
+            "nodes": [{"id": "s", "type": "Seed", "values": {}}]
+            + [{"id": f"a{i}", "type": "AsyncLeaf", "values": {}} for i in range(10)],
+            "edges": [
+                {"source": "s", "source_port": "output_x", "target": f"a{i}", "target_port": "input_x"}
+                for i in range(10)
+            ],
+        }
+
+        for _ in range(3):
+            t0 = time.perf_counter()
+            ctx = app.runner.run_sync(payload)
+            elapsed = time.perf_counter() - t0
+            assert ctx.status == "completed"
+            assert ctx.passed == 11
+            # Regression check: must never trigger 5s _RunAsyncLoop.close() timeout
+            assert elapsed < 1.5
+            leaked = [
+                t.name for t in threading.enumerate() if t.name.startswith("microoflow-async-")
+            ]
+            assert leaked == []
+
+        # Every trial should use one loop per run (3 total across 30 node runs)
+        assert len(set(loop_ids)) <= 3
+

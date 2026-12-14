@@ -108,7 +108,10 @@ function createInputPortRow(node, port, ctx) {
   );
   const wiredBadge = createEl("span", "mf-port-wired-badge", "connected");
   const inputWrap = createEl("div", "mf-port-input-wrap");
-  inputWrap.appendChild(createInlineInput(node, port, ctx));
+  const controlEl = createInlineInput(node, port, ctx);
+  inputWrap.appendChild(controlEl);
+  ctx.refs?.inputRows?.set(port.name, row);
+  ctx.refs?.inputControls?.set(port.name, controlEl);
 
   content.append(labelRow, wiredBadge, inputWrap);
   row.append(socket, content);
@@ -157,11 +160,13 @@ function createViewActionBtn(className, title, iconNode) {
   return btn;
 }
 
-function buildOutputPanel(node, { store, onCloseWireDelete, onNotify, onOpenOutputViewer }) {
+function buildOutputPanel(node, { store, refs = null, onCloseWireDelete, onNotify, onOpenOutputViewer }) {
   const outputPanel = createEl("div", "mf-node-output hidden");
   const bar = createEl("div", "mf-node-output-bar");
   const meta = createEl("div", "mf-node-output-meta");
-  meta.append(createEl("span", "mf-view-badge"), createEl("span", "mf-view-summary"));
+  const badgeEl = createEl("span", "mf-view-badge");
+  const summaryEl = createEl("span", "mf-view-summary");
+  meta.append(badgeEl, summaryEl);
 
   const actions = createEl("div", "mf-node-output-actions");
   const toggleBtn = createViewActionBtn("toggle-raw hidden", "Toggle Source View", buildToggleSourceIcon());
@@ -173,6 +178,14 @@ function buildOutputPanel(node, { store, onCloseWireDelete, onNotify, onOpenOutp
   bar.append(meta, actions);
   const scroll = createEl("div", "mf-node-output-scroll");
   outputPanel.append(bar, scroll);
+
+  if (refs) {
+    refs.outputEl = outputPanel;
+    refs.outputToggleBtn = toggleBtn;
+    refs.outputBadgeEl = badgeEl;
+    refs.outputSummaryEl = summaryEl;
+    refs.outputScrollEl = scroll;
+  }
 
   outputPanel.addEventListener("pointerdown", (e) => {
     e.stopPropagation();
@@ -288,19 +301,24 @@ export function buildNodeCardElement(node, schema, ctx) {
   const outputPanel = buildOutputPanel(node, ctx);
   const errStrip = createEl("div", "mf-node-error-strip hidden");
 
+  if (ctx.refs) {
+    ctx.refs.metaEl = meta;
+    ctx.refs.errorStripEl = errStrip;
+  }
+
   el.append(header, body, outputPanel, errStrip);
   return el;
 }
 
-export function syncNodeStatusDom(el, node) {
+export function syncNodeStatusDom(el, node, refs = null) {
   el.dataset.status = node.status;
 
-  const meta = el.querySelector(".mf-node-meta");
+  const meta = refs?.metaEl ?? el.querySelector(".mf-node-meta");
   if (meta) {
     meta.textContent = node.durationMs !== null ? `${node.durationMs}ms` : "";
   }
 
-  const errStrip = el.querySelector(".mf-node-error-strip");
+  const errStrip = refs?.errorStripEl ?? el.querySelector(".mf-node-error-strip");
   let layoutChanged = false;
   if (errStrip) {
     const wasHidden = errStrip.classList.contains("hidden");
@@ -315,9 +333,9 @@ export function syncNodeStatusDom(el, node) {
       layoutChanged = !wasHidden;
     }
   }
-  const outputEl = el.querySelector(".mf-node-output");
+  const outputEl = refs?.outputEl ?? el.querySelector(".mf-node-output");
   if (outputEl && node.viewData === null && !outputEl.classList.contains("hidden")) {
-    const scrollEl = outputEl.querySelector(".mf-node-output-scroll");
+    const scrollEl = refs?.outputScrollEl ?? outputEl.querySelector(".mf-node-output-scroll");
     if (scrollEl) scrollEl.textContent = "";
     outputEl.classList.add("hidden");
     layoutChanged = true;
@@ -325,11 +343,11 @@ export function syncNodeStatusDom(el, node) {
   return layoutChanged;
 }
 
-export function syncNodeViewDom(el, node) {
-  const outputEl = el.querySelector(".mf-node-output");
+export function syncNodeViewDom(el, node, refs = null) {
+  const outputEl = refs?.outputEl ?? el.querySelector(".mf-node-output");
   if (!outputEl) return false;
 
-  const scrollEl = outputEl.querySelector(".mf-node-output-scroll");
+  const scrollEl = refs?.outputScrollEl ?? outputEl.querySelector(".mf-node-output-scroll");
   if (!node.viewData || !node.viewData.payload) {
     if (!outputEl.classList.contains("hidden")) {
       if (scrollEl) scrollEl.textContent = "";
@@ -342,7 +360,7 @@ export function syncNodeViewDom(el, node) {
   const renderer = getRenderer(node.viewData.kind);
   const canToggleRaw = renderer.supportsRawToggle();
   const isRaw = canToggleRaw && Boolean(node.viewRaw);
-  const toggleBtn = outputEl.querySelector(".mf-view-btn.toggle-raw");
+  const toggleBtn = refs?.outputToggleBtn ?? outputEl.querySelector(".mf-view-btn.toggle-raw");
   if (toggleBtn) {
     const labels = typeof renderer.getModeLabels === "function"
       ? renderer.getModeLabels()
@@ -352,8 +370,8 @@ export function syncNodeViewDom(el, node) {
     toggleBtn.setAttribute("aria-pressed", String(isRaw));
     toggleBtn.title = isRaw ? `Show ${labels.rendered}` : `Show ${labels.raw}`;
   }
-  const badgeEl = outputEl.querySelector(".mf-view-badge");
-  const summaryEl = outputEl.querySelector(".mf-view-summary");
+  const badgeEl = refs?.outputBadgeEl ?? outputEl.querySelector(".mf-view-badge");
+  const summaryEl = refs?.outputSummaryEl ?? outputEl.querySelector(".mf-view-summary");
   if (badgeEl) {
     badgeEl.textContent = renderer.getBadge(node.viewData.payload);
     badgeEl.dataset.viewKind = node.viewData.kind;
@@ -368,20 +386,19 @@ export function syncNodeViewDom(el, node) {
   return true;
 }
 
-export function syncNodeInputsDom(el, node, schema) {
+export function syncNodeInputsDom(el, node, schema, refs = null) {
   for (const port of schema.inputs) {
-    const row = el.querySelector(`.mf-port-row.in[data-port-name="${CSS.escape(port.name)}"]`);
-    if (!row) continue;
+    const cachedControl = refs?.inputControls?.get(port.name) || null;
     const val = node.values[port.name];
     if (port.type_kind === "bool") {
-      const cb = row.querySelector(".mf-port-checkbox");
+      const cb = cachedControl ?? el.querySelector(`.mf-port-row.in[data-port-name="${CSS.escape(port.name)}"] .mf-port-checkbox`);
       if (cb) {
         cb.checked = typeof val === "string"
           ? ["true", "1", "yes"].includes(val.trim().toLowerCase())
           : Boolean(val);
       }
     } else {
-      const input = row.querySelector(".mf-port-input");
+      const input = cachedControl ?? el.querySelector(`.mf-port-row.in[data-port-name="${CSS.escape(port.name)}"] .mf-port-input`);
       if (input) {
         input.value = val !== null && val !== undefined ? String(val) : "";
       }

@@ -260,6 +260,35 @@ class TestServerValidationSecurityAndSSE:
                 time.sleep(0.02)
             assert app.runner._last_context is not None
             assert app.runner._last_context.status == "cancelled"
+
+            # 6. Static asset serving returns ETag + Cache-Control: no-cache and honors If-None-Match -> 304
+            css_file = tmp_path / "studio.css"
+            css_file.write_text("body { color: #111; }\n", encoding="utf-8")
+            with urllib.request.urlopen(f"{base_url}/studio.css", timeout=3.0) as resp:
+                assert resp.status == 200
+                etag = resp.headers.get("ETag")
+                assert etag
+                assert resp.headers.get("Cache-Control") == "no-cache"
+                assert b"#111" in resp.read()
+
+            req_304 = urllib.request.Request(
+                f"{base_url}/studio.css",
+                headers={"If-None-Match": etag},
+            )
+            with pytest.raises(urllib.error.HTTPError) as exc304:
+                urllib.request.urlopen(req_304, timeout=3.0)
+            assert exc304.value.code == 304
+
+            time.sleep(0.02)
+            css_file.write_text("body { color: #222222; }\n", encoding="utf-8")
+            req_updated = urllib.request.Request(
+                f"{base_url}/studio.css",
+                headers={"If-None-Match": etag},
+            )
+            with urllib.request.urlopen(req_updated, timeout=3.0) as resp2:
+                assert resp2.status == 200
+                assert resp2.headers.get("ETag") != etag
+                assert b"#222222" in resp2.read()
         finally:
             server.shutdown()
             server.server_close()

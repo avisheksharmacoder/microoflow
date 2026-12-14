@@ -58,13 +58,14 @@ class App:
         port: int = 8765,
         *,
         workflows_dir: str | Path | None = None,
+        max_workers: int = 4,
     ) -> None:
         self.title = title
         self.host = host
         self.port = port
         self.registry = NodeRegistry()
         self.bus = EventBus()
-        self.runner = WorkflowRunner(self.registry, self.bus)
+        self.runner = WorkflowRunner(self.registry, self.bus, max_workers=max_workers)
         self._static_dir = Path(__file__).parent / "static"
         self._has_explicit_workflows_dir = workflows_dir is not None
         self.project_root = resolve_project_root()

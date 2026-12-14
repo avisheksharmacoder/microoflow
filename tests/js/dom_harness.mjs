@@ -264,6 +264,46 @@ class MockCanvas2DContext {
   }
 }
 
+class MockDocumentFragment {
+  constructor(ownerDocument) {
+    this.nodeType = 11;
+    this.tagName = "#DOCUMENT-FRAGMENT";
+    this.ownerDocument = ownerDocument;
+    this.children = [];
+    this.parentNode = null;
+  }
+
+  get childNodes() {
+    return this.children;
+  }
+
+  hasChildNodes() {
+    return this.children.length > 0;
+  }
+
+  appendChild(child) {
+    if (!child) return child;
+    if (child.nodeType === 11) {
+      const moving = child.children.splice(0, child.children.length);
+      for (const item of moving) {
+        this.appendChild(item);
+      }
+      return child;
+    }
+    if (child.parentNode) {
+      const idx = child.parentNode.children.indexOf(child);
+      if (idx !== -1) child.parentNode.children.splice(idx, 1);
+    }
+    child.parentNode = this;
+    this.children.push(child);
+    return child;
+  }
+
+  append(...nodes) {
+    for (const n of nodes) this.appendChild(n);
+  }
+}
+
 export class MockElement {
   constructor(tagName, ownerDocument, ns = null) {
     this.tagName = tagName.toUpperCase();
@@ -404,18 +444,52 @@ export class MockElement {
     return this._attrs.has(name);
   }
 
+  get childNodes() {
+    return this.children;
+  }
+
+  hasChildNodes() {
+    return this.children.length > 0;
+  }
+
   appendChild(child) {
+    if (!child) return child;
+    const env = this.ownerDocument?._env;
+    if (child.nodeType === 11) {
+      if (env) {
+        env.metrics.fragmentFlushCalls++;
+        if (this === env.nodeLayerEl) env.metrics.nodeLayerAppends++;
+        if (this === env.wireEdgesEl) env.metrics.wireEdgesAppends++;
+      }
+      const moving = child.children.splice(0, child.children.length);
+      for (const item of moving) {
+        item.parentNode = this;
+        this.children.push(item);
+      }
+      return child;
+    }
     if (child.parentNode) {
       const idx = child.parentNode.children.indexOf(child);
       if (idx !== -1) child.parentNode.children.splice(idx, 1);
     }
     child.parentNode = this;
     this.children.push(child);
+    if (env) {
+      if (this === env.nodeLayerEl) env.metrics.nodeLayerAppends++;
+      if (this === env.wireEdgesEl) env.metrics.wireEdgesAppends++;
+    }
     return child;
   }
 
   append(...nodes) {
     for (const n of nodes) this.appendChild(n);
+  }
+
+  replaceChildren(...nodes) {
+    for (const c of this.children) c.parentNode = null;
+    this.children = [];
+    this._textContent = "";
+    this.append(...nodes);
   }
 
   remove() {
@@ -435,6 +509,7 @@ export class MockElement {
   }
 
   querySelector(selector) {
+    this.ownerDocument._env.metrics.querySelectorCalls++;
     return this._findFirst(selector);
   }
 
@@ -608,14 +683,30 @@ export function parseSvgBezierEndpoints(d) {
 export function createStudioEnvironment({ stageRect: initialStageRect } = {}) {
   const metrics = {
     getBoundingClientRectCalls: 0,
+    querySelectorCalls: 0,
     querySelectorAllCalls: 0,
     getComputedStyleCalls: 0,
     offsetSizeCalls: 0,
+    measureNodeMetricsCalls: 0,
+    nodeLayerAppends: 0,
+    wireEdgesAppends: 0,
+    fragmentFlushCalls: 0,
+    rafScheduleCalls: 0,
+    rafCancelCalls: 0,
+    backgroundSizeWrites: 0,
     reset() {
       this.getBoundingClientRectCalls = 0;
+      this.querySelectorCalls = 0;
       this.querySelectorAllCalls = 0;
       this.getComputedStyleCalls = 0;
       this.offsetSizeCalls = 0;
+      this.measureNodeMetricsCalls = 0;
+      this.nodeLayerAppends = 0;
+      this.wireEdgesAppends = 0;
+      this.fragmentFlushCalls = 0;
+      this.rafScheduleCalls = 0;
+      this.rafCancelCalls = 0;
+      this.backgroundSizeWrites = 0;
     },
   };
 
@@ -646,6 +737,9 @@ export function createStudioEnvironment({ stageRect: initialStageRect } = {}) {
     },
     createElementNS(ns, tag) {
       return new MockElement(tag, document, ns);
+    },
+    createDocumentFragment() {
+      return new MockDocumentFragment(document);
     },
     getElementById(id) {
       return document.documentElement.querySelector(`#${id}`);
@@ -718,6 +812,18 @@ export function createStudioEnvironment({ stageRect: initialStageRect } = {}) {
   const stageEl = document.createElement("main");
   stageEl.id = "canvas-stage";
   stageEl.className = "canvas-stage";
+  let stageBgSize = "";
+  Object.defineProperty(stageEl.style, "backgroundSize", {
+    get() {
+      return stageBgSize;
+    },
+    set(val) {
+      metrics.backgroundSizeWrites++;
+      stageBgSize = String(val);
+    },
+    enumerable: true,
+    configurable: true,
+  });
 
   const worldEl = document.createElement("div");
   worldEl.id = "canvas-world";
@@ -762,6 +868,7 @@ export function createStudioEnvironment({ stageRect: initialStageRect } = {}) {
   bodyEl.append(stageEl, nodeSettingsDialog);
 
   function measureNodeMetrics(nodeEl) {
+    metrics.measureNodeMetricsCalls++;
     const font = htmlEl.getAttribute("data-font") || "sans";
     const headerH = font === "mono" ? 44 : 42;
     const rowUnwiredH = font === "mono" ? 48 : 44;
@@ -772,8 +879,8 @@ export function createStudioEnvironment({ stageRect: initialStageRect } = {}) {
     const bodyPadBottom = 14;
     const nodeWidth = 256;
 
-    const inCol = nodeEl.querySelector(".mf-ports-in");
-    const outCol = nodeEl.querySelector(".mf-ports-out");
+    const inCol = nodeEl._findFirst(".mf-ports-in");
+    const outCol = nodeEl._findFirst(".mf-ports-out");
     const inRows = inCol ? inCol.children : [];
     const outRows = outCol ? outCol.children : [];
 
@@ -782,7 +889,7 @@ export function createStudioEnvironment({ stageRect: initialStageRect } = {}) {
     for (let i = 0; i < inRows.length; i++) {
       const row = inRows[i];
       const rh = row.classList.contains("wired") ? rowWiredH : rowUnwiredH;
-      const sock = row.querySelector(".mf-socket");
+      const sock = row._findFirst(".mf-socket");
       if (sock) {
         // left: -8px + half of 14px socket = -1px relative to node card border
         socketOffsets.set(sock, {
@@ -797,7 +904,7 @@ export function createStudioEnvironment({ stageRect: initialStageRect } = {}) {
     let outY = headerH + bodyPadTop;
     for (let i = 0; i < outRows.length; i++) {
       const row = outRows[i];
-      const sock = row.querySelector(".mf-socket");
+      const sock = row._findFirst(".mf-socket");
       if (sock) {
         // right: -8px + half of 14px socket = nodeWidth + 1px
         socketOffsets.set(sock, {
@@ -810,9 +917,9 @@ export function createStudioEnvironment({ stageRect: initialStageRect } = {}) {
     }
 
     const bodyBottom = Math.max(inY, outY, headerH + bodyPadTop) + bodyPadBottom;
-    const outputEl = nodeEl.querySelector(".mf-node-output");
+    const outputEl = nodeEl._findFirst(".mf-node-output");
     const outputH = outputEl && !outputEl.classList.contains("hidden") ? 140 : 0;
-    const errStrip = nodeEl.querySelector(".mf-node-error-strip");
+    const errStrip = nodeEl._findFirst(".mf-node-error-strip");
     const errH = errStrip && !errStrip.classList.contains("hidden") ? 44 : 0;
     return {
       width: nodeWidth,
@@ -1005,11 +1112,13 @@ export function createStudioEnvironment({ stageRect: initialStageRect } = {}) {
   globalThis.document = document;
   globalThis.window = window;
   globalThis.requestAnimationFrame = (cb) => {
+    metrics.rafScheduleCalls++;
     const id = nextRafId++;
     rafQueue.set(id, cb);
     return id;
   };
   globalThis.cancelAnimationFrame = (id) => {
+    metrics.rafCancelCalls++;
     rafQueue.delete(id);
   };
   globalThis.getComputedStyle = (el) => {

@@ -5,6 +5,7 @@ import json
 import queue
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -14,8 +15,10 @@ import pytest
 from pydantic import BaseModel, create_model
 
 from microoflow import App, GraphError, NodeContractError
+from microoflow.events import make_preview
 from microoflow.graph import compile_graph
 from microoflow.registry import NodeRegistry
+from microoflow.runner import _safe_deepcopy, _serialize_inspect_value
 from microoflow.server import MicrooflowHTTPServer
 
 
@@ -811,4 +814,86 @@ class TestNodeInspection:
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
+
+
+class TestBoundedSerializationAndDeepcopyFastPath:
+    def test_make_preview_bounds_huge_circular_and_unrepresentable_values(self) -> None:
+        small = make_preview({"a": [1, 2], "b": (3,)})
+        assert small == {
+            "type": "dict",
+            "length": 2,
+            "preview": "{'a': [1, 2], 'b': (3,)}",
+            "truncated": False,
+        }
+
+        huge_list = list(range(200_000))
+        t0 = time.perf_counter()
+        list_prev = make_preview(huge_list)
+        assert (time.perf_counter() - t0) < 0.25
+        assert list_prev["type"] == "list"
+        assert list_prev["length"] == 200_000
+        assert list_prev["truncated"] is True
+        assert list_prev["preview"].endswith("...")
+        assert len(list_prev["preview"]) <= 403
+
+        huge_dict = {f"k{i}": i for i in range(100_000)}
+        t1 = time.perf_counter()
+        dict_prev = make_preview(huge_dict)
+        assert (time.perf_counter() - t1) < 0.25
+        assert dict_prev["type"] == "dict"
+        assert dict_prev["length"] == 100_000
+        assert dict_prev["truncated"] is True
+
+        cyc: list[Any] = [1]
+        cyc.append(cyc)
+        cyc_prev = make_preview(cyc)
+        assert cyc_prev["preview"] == "[1, [...]]"
+        assert cyc_prev["truncated"] is False
+
+        class BadRepr:
+            def __repr__(self) -> str:
+                raise ValueError("repr exploded")
+
+        bad_prev = make_preview(BadRepr())
+        assert "unrepresentable BadRepr" in bad_prev["preview"]
+
+    def test_serialize_inspect_value_bounds_huge_containers_quickly(self) -> None:
+        huge_list = [f"item_{i}" for i in range(150_000)]
+        t0 = time.perf_counter()
+        res_list = _serialize_inspect_value(huge_list, max_chars=100_000)
+        assert (time.perf_counter() - t0) < 0.5
+        assert res_list["type"] == "list"
+        assert res_list["length"] == 150_000
+        assert res_list["truncated"] is True
+        assert len(res_list["value"]) == 100_000
+
+        huge_dict = {f"key_{i}": i for i in range(100_000)}
+        t1 = time.perf_counter()
+        res_dict = _serialize_inspect_value(huge_dict, max_chars=100_000)
+        assert (time.perf_counter() - t1) < 0.5
+        assert res_dict["type"] == "dict"
+        assert res_dict["length"] == 100_000
+        assert res_dict["truncated"] is True
+        assert len(res_dict["value"]) == 100_000
+
+        huge_tuple = tuple(range(150_000))
+        t2 = time.perf_counter()
+        res_tup = _serialize_inspect_value(huge_tuple, max_chars=10_000)
+        assert (time.perf_counter() - t2) < 0.25
+        assert res_tup["type"] == "tuple"
+        assert res_tup["length"] == 150_000
+        assert res_tup["truncated"] is True
+        assert len(res_tup["value"]) == 10_000
+
+    def test_safe_deepcopy_skips_pure_immutable_tuples_but_copies_nested_mutables(self) -> None:
+        pure_tuple = (1, "abc", (True, 2.5, None, frozenset({3, 4})))
+        assert _safe_deepcopy(pure_tuple) is pure_tuple
+
+        mixed_tuple = ([1, 2], {"nested": "v"})
+        copied = _safe_deepcopy(mixed_tuple)
+        assert copied is not mixed_tuple
+        assert copied[0] is not mixed_tuple[0]
+        assert copied[1] is not mixed_tuple[1]
+        copied[0].append(3)
+        assert mixed_tuple[0] == [1, 2]
 

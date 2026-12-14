@@ -22,11 +22,12 @@ export class ViewportController {
 
     this._listeners = new Set();
     this._panning = false;
-    this._panStart = { x: 0, y: 0, vx: 0, vy: 0 };
+    this._panStart = { x: 0, y: 0, vx: 0, vy: 0, clientX: 0, clientY: 0 };
     this._raf = null;
     this._stageRect = null;
     this._stageRectDirty = true;
     this._resizeObserver = null;
+    this._lastAppliedScale = null;
 
     this._bindEvents();
     this.apply();
@@ -65,7 +66,24 @@ export class ViewportController {
     return this.screenToWorld(clientX - rect.left, clientY - rect.top);
   }
 
+  _cancelPendingPan() {
+    if (this._raf) {
+      cancelAnimationFrame(this._raf);
+      this._raf = null;
+    }
+  }
+
+  _applyPanFrame() {
+    this._raf = null;
+    const dx = this._panStart.clientX - this._panStart.x;
+    const dy = this._panStart.clientY - this._panStart.y;
+    this.x = this._panStart.vx + dx;
+    this.y = this._panStart.vy + dy;
+    this.apply();
+  }
+
   setTransform(x, y, scale) {
+    this._cancelPendingPan();
     this.x = x;
     this.y = y;
     this.scale = Math.max(this.minScale, Math.min(this.maxScale, scale));
@@ -76,6 +94,7 @@ export class ViewportController {
     const nextScale = Math.max(this.minScale, Math.min(this.maxScale, this.scale * factor));
     if (nextScale === this.scale) return;
 
+    this._cancelPendingPan();
     const worldPt = this.screenToWorld(screenX, screenY);
     this.scale = nextScale;
     this.x = screenX - worldPt.x * this.scale;
@@ -148,6 +167,7 @@ export class ViewportController {
   }
 
   centerOn(worldX, worldY) {
+    this._cancelPendingPan();
     const rect = this.getStageRect();
     this.x = rect.width / 2 - worldX * this.scale;
     this.y = rect.height / 2 - worldY * this.scale;
@@ -156,8 +176,11 @@ export class ViewportController {
 
   apply() {
     this.worldEl.style.transform = `translate3d(${this.x.toFixed(2)}px, ${this.y.toFixed(2)}px, 0) scale(${this.scale.toFixed(4)})`;
-    const grid = 24 * this.scale;
-    this.stageEl.style.backgroundSize = `${grid}px ${grid}px`;
+    if (this._lastAppliedScale !== this.scale) {
+      const grid = 24 * this.scale;
+      this.stageEl.style.backgroundSize = `${grid}px ${grid}px`;
+      this._lastAppliedScale = this.scale;
+    }
     this.stageEl.style.backgroundPosition = `${this.x}px ${this.y}px`;
     this._emit();
   }
@@ -172,27 +195,34 @@ export class ViewportController {
       this._panning = true;
       this.invalidateStageRect();
       this.getStageRect();
-      this._panStart = { x: e.clientX, y: e.clientY, vx: this.x, vy: this.y };
+      this._panStart = {
+        x: e.clientX,
+        y: e.clientY,
+        vx: this.x,
+        vy: this.y,
+        clientX: e.clientX,
+        clientY: e.clientY,
+      };
       this.stageEl.classList.add("panning");
       this.stageEl.setPointerCapture(e.pointerId);
     });
 
     this.stageEl.addEventListener("pointermove", (e) => {
       if (!this._panning) return;
-      const dx = e.clientX - this._panStart.x;
-      const dy = e.clientY - this._panStart.y;
-      if (this._raf) cancelAnimationFrame(this._raf);
-      this._raf = requestAnimationFrame(() => {
-        this.x = this._panStart.vx + dx;
-        this.y = this._panStart.vy + dy;
-        this.apply();
-      });
+      this._panStart.clientX = e.clientX;
+      this._panStart.clientY = e.clientY;
+      if (this._raf) return;
+      this._raf = requestAnimationFrame(() => this._applyPanFrame());
     });
 
     const endPan = () => {
       if (!this._panning) return;
       this._panning = false;
       this.stageEl.classList.remove("panning");
+      if (this._raf) {
+        cancelAnimationFrame(this._raf);
+        this._applyPanFrame();
+      }
     };
 
     this.stageEl.addEventListener("pointerup", endPan);

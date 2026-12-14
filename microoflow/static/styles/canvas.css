@@ -89,7 +89,11 @@
   border: 1.5px solid var(--border);
   border-radius: 20px;
   box-shadow: var(--shadow-node);
+  contain: layout style;
   transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.mf-node.dragging {
   will-change: transform;
 }
 
